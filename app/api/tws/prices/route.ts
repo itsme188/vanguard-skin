@@ -6,6 +6,9 @@ import {
 } from "@/lib/tws/historical";
 import { fetchSnapshotPrices } from "@/lib/tws/snapshot";
 import { computeDailyValuations } from "@/lib/compute/daily-valuation";
+import { liveWriteSkipReason } from "@/lib/calendar/live-write-gate";
+import { todayET } from "@/lib/calendar/date-utils";
+import { liveWriteSkipMessage } from "@/lib/ui/live-write-skip-message";
 import type { PriceFetchMode } from "@/lib/tws/types";
 
 /**
@@ -40,6 +43,13 @@ export async function POST(request: NextRequest) {
 
           const pricesUpdated = results.filter((r) => r.price !== null).length;
           const totalErrors = results.filter((r) => r.error).length;
+          // The snapshot returns nothing when the live-write gate skipped it
+          // (a closed day, or 20:00 Eastern or later; checked at its start
+          // and before its write). Say why, in the shared words.
+          const finishedAt = new Date();
+          const skipDate = todayET(finishedAt);
+          const skippedReason = results.length === 0 ? liveWriteSkipReason(skipDate, finishedAt) : null;
+          const skipMessage = skippedReason ? liveWriteSkipMessage(skippedReason, "save", skipDate) : null;
 
           // Auto-recompute daily valuations with fresh prices
           let valuationsRecomputed = false;
@@ -60,6 +70,8 @@ export async function POST(request: NextRequest) {
               pricesUpdated,
               errors: totalErrors,
               valuationsRecomputed,
+              skippedReason,
+              skipMessage,
             },
           });
         } else {

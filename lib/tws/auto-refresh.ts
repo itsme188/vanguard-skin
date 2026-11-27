@@ -45,6 +45,8 @@ import { computeDailyValuations } from "../compute/daily-valuation";
 import { runLevelScanCycle } from "../alerts/scan-cycle";
 import { getPendingOptionUnderlyings } from "./option-underlyings";
 import { todayET } from "../calendar/date-utils";
+import { liveWriteSkipReason } from "../calendar/live-write-gate";
+import { liveWriteSkipMessage } from "../ui/live-write-skip-message";
 import { cashEquivalentSecurityTypeSql } from "../compute/cash-equivalents";
 import { getIbApi } from "./client";
 import { runDailyBarCapture } from "./daily-bar-capture";
@@ -359,8 +361,14 @@ export async function runAutoRefresh(
       if (priceErrors.length > 0) {
         errors.push(`${priceErrors.length} price fetch errors`);
       }
+      // An empty reply after the live-write gate skipped the snapshot (a
+      // closed day, or 20:00 Eastern or later): say why in the log.
+      const finishedAt = new Date();
+      const skipDate = todayET(finishedAt);
+      const skipped = results.length === 0 ? liveWriteSkipReason(skipDate, finishedAt) : null;
       console.log(
-        `[auto-refresh] Prices updated: ${pricesUpdated}/${results.length}`,
+        `[auto-refresh] Prices updated: ${pricesUpdated}/${results.length}` +
+          (skipped ? ` (${liveWriteSkipMessage(skipped, "save", skipDate)})` : ""),
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Price fetch failed";

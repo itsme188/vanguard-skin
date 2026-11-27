@@ -319,7 +319,9 @@ function TwsPanel({
 
             if (parsed.complete) {
               const d = parsed.data;
-              if (d.mode === "snapshot") {
+              if (d.mode === "snapshot" && typeof d.skipMessage === "string") {
+                setResult(d.skipMessage);
+              } else if (d.mode === "snapshot") {
                 const parts = [`Updated ${d.pricesUpdated} of ${d.securities} prices`];
                 if (d.errors > 0) parts.push(`${d.errors} errors`);
                 if (d.valuationsRecomputed) parts.push("valuations recomputed");

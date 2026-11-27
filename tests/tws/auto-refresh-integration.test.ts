@@ -159,6 +159,23 @@ describe("auto-refresh — integration", () => {
     expect(order).toContain("benchmarks");
   });
 
+  it("Step 3 logs why no prices were stored after 20:00 Eastern (review M3)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T02:00:00Z")); // Tue 2026-12-08 21:00 Eastern
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      mocks.fetchSnapshotPrices.mockImplementationOnce(async () => []);
+      await runAutoRefresh(db, "quick");
+      const lines = log.mock.calls.map((c) => String(c[0]));
+      expect(lines).toContain(
+        "[auto-refresh] Prices updated: 0/0 (After 8 PM Eastern: nothing dated today stored (overnight trades count toward the next trade date))",
+      );
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("quick refresh skips positions + enrichment + benchmarks", async () => {
     const result = await runAutoRefresh(db, "quick");
 

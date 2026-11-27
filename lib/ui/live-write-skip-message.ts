@@ -9,7 +9,11 @@
 
 import type { LiveWriteSkipReason } from "@/lib/calendar/live-write-gate";
 
-/** Where the message is shown: the TWS sync, the streaming Save, the Web API refresh. */
+/**
+ * Where the message is shown: the TWS sync, the streaming Save (its words
+ * also serve the manual Prices refresh and the sync's Step 3 log, which store
+ * prices only), the Web API refresh.
+ */
 export type LiveWriteSkipSurface = "sync" | "save" | "webapi";
 
 const OVERNIGHT_NOTE = "(overnight trades count toward the next trade date)";
