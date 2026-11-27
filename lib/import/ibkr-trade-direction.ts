@@ -1,4 +1,4 @@
-import { parseExecutionStamp } from "@/lib/calendar/trade-date-rollover";
+import { parseExecutionStamp, tradeDateOfExecution } from "@/lib/calendar/trade-date-rollover";
 
 /** Broker evidence retained in the existing notes field; source keys never change. */
 const PREFIX = "IBKR trade direction: ";
@@ -61,4 +61,36 @@ export function readIbkrExecutionTime(notes: string | null | undefined): string 
   }
   const direction = readIbkrTradeDirection(notes);
   return direction && direction.time !== "" ? direction.time : null;
+}
+
+/**
+ * The ONE same-date replay key for a trade (plan ruling D5), read by the lot
+ * engine, the trade-review replay copy and the mixed-trade repair. Compare it
+ * only between events of the same trade date:
+ *   "0"           no usable time, an opening (first)
+ *   "1 <stamp>"   a fill from an earlier calendar day that IBKR booked to this
+ *                 trade date (an evening or closed-day fill), by full stamp
+ *   "2 <stamp>"   a fill stamped on the trade date itself, by full stamp; a
+ *                 legacy evening row still dated on its clock day lands here
+ *   "3"           no usable time, a close (last)
+ * A stamp that belongs to neither this date nor a rollover onto it counts as
+ * no usable time.
+ */
+export function ibkrTradeOrderKey(executionTime: string | null, tradeDate: string, opening: boolean): string {
+  const noTime = opening ? "0" : "3";
+  if (executionTime == null) return noTime;
+  const stamp = parseExecutionStamp(executionTime);
+  if (!stamp) return noTime;
+  const full = `${stamp.date} ${stamp.time}`;
+  if (stamp.date === tradeDate) return `2 ${full}`;
+  if (stamp.date < tradeDate) {
+    const rolled = tradeDateOfExecution(full);
+    if ("tradeDate" in rolled && rolled.tradeDate === tradeDate) return `1 ${full}`;
+  }
+  return noTime;
+}
+
+/** True when a key is phase 0 or 3: the trade carries no usable time for its date. */
+export function isUntimedTradeOrderKey(key: string): boolean {
+  return key === "0" || key === "3";
 }

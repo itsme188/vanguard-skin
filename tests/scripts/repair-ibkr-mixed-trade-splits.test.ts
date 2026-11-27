@@ -161,6 +161,20 @@ describe("repair-ibkr-mixed-trade-splits", () => {
     expect(() => config({ closeQuantity: 300 })).toThrow(/must equal quantity/);
   });
 
+  it("refuses a mixed row whose broker time does not belong to the trade date", () => {
+    for (const time of ["", "2025-03-05 10:00:00"]) {
+      db.prepare("UPDATE transactions SET notes = ? WHERE id = ?").run(dir(true, true, time), mixedId);
+      const plan = planMixedTradeSplits(db, config());
+      expect(plan.refusals).toEqual([expect.stringMatching(/broker time that belongs to the trade date/)]);
+    }
+  });
+
+  it("accepts a mixed row stamped the evening before, which IBKR booked to the trade date", () => {
+    // Friday 2025-03-07 21:00 Eastern rolls to Monday 2025-03-10.
+    db.prepare("UPDATE transactions SET notes = ? WHERE id = ?").run(dir(true, true, "2025-03-07 21:00:00"), mixedId);
+    expect(planMixedTradeSplits(db, config()).refusals).toEqual([]);
+  });
+
   it("refuses when the account name does not match", () => {
     const plan = planMixedTradeSplits(db, { ...config(), accountName: "Nope" });
     expect(plan.refusals[0]).toMatch(/no account named/);

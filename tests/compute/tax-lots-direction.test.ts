@@ -11,11 +11,12 @@ beforeEach(() => {
   db.prepare("INSERT INTO securities(id,symbol,security_type) VALUES (1,'TEST','Stock')").run();
 });
 afterEach(() => db.close());
-function trade(type: string, date: string, qty: number, price: number, code = "", time = "12:00:00", fees = 0) {
+/** `clock` is the broker's stamp when it differs from the stored trade date (an evening fill). */
+function trade(type: string, date: string, qty: number, price: number, code = "", time = "12:00:00", fees = 0, clock = `${date}, ${time}`) {
   const buy = type.startsWith("BUY");
   return Number(db.prepare(`INSERT INTO transactions(account_id,security_id,type,trade_date,quantity,price_per_share,amount,fees,notes)
     VALUES(3,1,?,?,?,?,?,?,?)`).run(type,date,qty,price,(buy ? -1 : 1)*qty*price,fees,
-      ibkrTradeDirectionNote(code, `${date}, ${time}`) ?? null).lastInsertRowid);
+      ibkrTradeDirectionNote(code, clock) ?? null).lastInsertRowid);
 }
 function sales() {
   return db.prepare(`SELECT x.*,l.is_short,l.acquisition_date FROM tax_lot_sales x JOIN tax_lots l ON l.id=x.tax_lot_id ORDER BY x.sale_date,x.id`).all() as Array<{
@@ -47,6 +48,17 @@ describe("broker-directed chronological lots", () => {
     trade("SELL","2026-08-28",10,100,"O","09:45:00");
     expect(computeTaxLots(db).replayWarnings).toEqual([]);
     expect(sales()).toMatchObject([{is_short:1,realized_gain_loss:100,holding_period_days:0}]);
+  });
+  it("an evening opening sell from the day before replays before that trade date's cover", () => {
+    // Monday 22:30 Eastern: IBKR books the short on Tuesday, the cover is Tuesday 10:00.
+    trade("SELL","2026-12-08",10,100,"O","12:00:00",0,"2026-12-07 22:30:00");
+    trade("BUY","2026-12-08",10,90,"C","10:00:00");
+    const warnings = computeTaxLots(db).replayWarnings;
+    expect(warnings).not.toEqual(expect.arrayContaining([expect.stringContaining("unmatched closing quantity")]));
+    const rows = sales();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].is_short).toBe(1);
+    expect(rows[0].realized_gain_loss).toBeCloseTo(100);
   });
   it("never closes a long lot with an explicit short cover", () => {
     trade("BUY","2026-08-01",10,100);trade("BUY_TO_COVER","2026-08-28",10,90);

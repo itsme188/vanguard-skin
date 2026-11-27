@@ -1,4 +1,4 @@
-import { readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
+import { ibkrTradeOrderKey, readIbkrExecutionTime, readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
 import type Database from "better-sqlite3";
 import { marketValue, unitPriceFromMarketValue } from "@/lib/valuation";
 import { stampTaxLotsConventionIfPresent } from "@/lib/compute/tax-convention";
@@ -967,10 +967,11 @@ export function computeTaxLots(db: Database.Database): TaxLotComputeResult {
       ),
     ];
     const buyIds = new Set(buys.map((t) => t.id));
-    const tradeOrder = (t: TransactionRow) => {
-      const evidence = readIbkrTradeDirection(t.notes);
-      return evidence?.time.startsWith(t.trade_date) ? evidence.time : `${t.trade_date} ${buyIds.has(t.id) ? "00:00:00" : "23:59:59"}`;
-    };
+    // Same-date order by broker time (ibkrTradeOrderKey, plan ruling D5):
+    // untimed openings, then evening fills from earlier days booked to this
+    // date, then fills stamped on the date, then untimed closes.
+    const tradeOrder = (t: TransactionRow) =>
+      ibkrTradeOrderKey(readIbkrExecutionTime(t.notes), t.trade_date, buyIds.has(t.id));
     const rankOf = (e: ReplayEvent) => (e.kind === 0 ? e.rank : 0);
     events.sort((a, b) =>
       a.date < b.date

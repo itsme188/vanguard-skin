@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import type { GroupedTrade } from "@/lib/compute/trade-roundtrips";
 import { PRICED_BAR_SQL } from "@/lib/queries/ohlcv";
-import { readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
+import { ibkrTradeOrderKey, readIbkrExecutionTime, readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
 import { IMPORT_SPLIT_ACTION_TYPES_SQL } from "@/lib/compute/synthetic-close-guards";
 import { computeExerciseLinks } from "@/lib/compute/tax-lots";
 import { transactionAmountCurrencySql } from "@/lib/queries/transaction-amount-currency";
@@ -834,7 +834,7 @@ function getRemainingPosition(
  */
 const ENGINE_RECONCILE_CLOSE_TYPE = "RECONCILE_CLOSE";
 
-/** The engine's same-date sort key for a trade: (rank, time string, id). */
+/** The engine's same-date sort key for a trade: (rank, ibkrTradeOrderKey, id). */
 type ReplayKey = { date: string; rank: number; time: string; id: number };
 
 function compareReplayKeys(a: ReplayKey, b: ReplayKey): number {
@@ -850,8 +850,8 @@ const ENGINE_OPENING_TYPES = new Set(["buy", "reinvestment", "buy_to_open", "sel
  * (lib/compute/tax-lots.ts, the `events.sort` with `tradeOrder`; that closure
  * is not exported). Within one date: rank (0 ordinary, 1 an option exercise
  * or assignment, 2 a close on a security an exercise links to that day), then
- * the IBKR execution time when the note carries one dated that day, else
- * 00:00:00 for an opening trade and 23:59:59 for a close, then id.
+ * `ibkrTradeOrderKey` (untimed openings, evening fills booked to this date,
+ * fills stamped on it, untimed closes), then id.
  * Pinned against the engine's observable behaviour in
  * tests/trade-review/market-context-replay-order-fx-premium.test.ts.
  */
@@ -880,10 +880,7 @@ function makeReplayOrder(db: Database.Database): { keyOf: (txnId: number) => Rep
         // The engine gives rank 2 to a close on a link-target security that
         // day, whatever its type (an exercise row included).
         if (!opening && t.security_id != null && isLinkTarget(t.trade_date, t.security_id)) rank = 2;
-        const evidence = readIbkrTradeDirection(t.notes);
-        const time = evidence?.time.startsWith(t.trade_date)
-          ? evidence.time
-          : `${t.trade_date} ${opening ? "00:00:00" : "23:59:59"}`;
+        const time = ibkrTradeOrderKey(readIbkrExecutionTime(t.notes), t.trade_date, opening);
         key = { date: t.trade_date, rank, time, id: t.id };
       }
       cache.set(txnId, key);

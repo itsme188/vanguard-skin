@@ -109,6 +109,24 @@ describe("Y1: same-day lots and sales follow the engine's replay order", () => {
     expect(consumed.q).toBe(10); // the 11:00 lot did not exist yet for the engine
   });
 
+  it("an evening sale from the day before, booked to this date, replays before that date's buy", () => {
+    // Monday 21:00 Eastern: IBKR books the sale on Tuesday (ibkrTradeOrderKey
+    // phase 1), so Tuesday's 11:00 buy (phase 2) comes after it.
+    const sec = seedSec(db, "ZZA");
+    fill(sec, "2026-01-05", "BUY", 10, 10);
+    const sale = fill(sec, "2026-02-10", "SELL", 10, 12, ibkrTradeDirectionNote("C", "2026-02-09, 21:00:00")!);
+    fill(sec, "2026-02-10", "BUY", 5, 11, at("O", "2026-02-10", "11:00:00"));
+
+    const trades = grouped();
+    const acquired = db
+      .prepare(`SELECT l.acquisition_date AS d FROM tax_lot_sales x JOIN tax_lots l ON l.id = x.tax_lot_id
+                WHERE x.sale_transaction_id = ?`)
+      .all(sale) as Array<{ d: string }>;
+    expect(acquired.map((r) => r.d)).toEqual(["2026-01-05"]);
+    const [ctx] = getMarketContext(db, trades, ACCT);
+    expect(ctx.remainingPosition).toMatchObject({ remainingShares: 0, soldShares: 10, isTrim: false });
+  });
+
   it("two same-day trims are ordered by execution time, not by sale id", () => {
     const sec = seedSec(db, "ZZA");
     fill(sec, "2026-01-05", "BUY", 90, 10);
