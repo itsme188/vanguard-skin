@@ -30,13 +30,13 @@
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -71,13 +71,13 @@
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -119,13 +119,13 @@
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 634,
+    "count": 617,
     "first": "2024-05-24",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "45f15c14f1202d33778da00618ad26cdcc21f9bde35cb5393ebda66dee62f105"
+    "sha256": "467bf7c83fa56750ebffd1b947e43ab09def5eb5da17ab83ca6378acc965a160"
    }
   ]
  },
@@ -137,7 +137,7 @@
     "written": 1,
     "fullRefetches": 1,
     "basisChanges": 1,
-    "staleOlderBarsDeleted": 121,
+    "staleOlderBarsDeleted": 117,
     "failed": 0,
     "doneToday": 1,
     "exhausted": 0,
@@ -164,18 +164,18 @@
    }
   ],
   "logs": [
-   "log [daily-bars] #1: 121 older daily bars on the old basis deleted"
+   "log [daily-bars] #1: 117 older daily bars on the old basis deleted"
   ],
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -213,12 +213,12 @@
    {
     "key": "ZZA 1 day",
     "count": 253,
-    "first": "2025-11-10",
+    "first": "2025-11-06",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "a98f4ccec3cccad26a7afcc4b518ca3b0c86cb4ba780e7d21d3d2e8a49dacd61"
+    "sha256": "560a681d95ef9b3f7252e94ac5995283dcc463c698789ca7609c3dd11607e270"
    }
   ]
  },
@@ -262,13 +262,13 @@
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      200
     ],
-    "sha256": "28800a698ff6e791a1a12881fc3a18f3303028f20ee7896ec5877eb57e3f3700"
+    "sha256": "b228f6b35184e0ca439ac80f7a54f632d5bba3f8148f293f5b65fa037467b327"
    }
   ]
  },
@@ -398,13 +398,13 @@
   "bars": [
    {
     "key": "ZZB 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -439,13 +439,13 @@
   "bars": [
    {
     "key": "ZZA 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -510,13 +510,13 @@
   "bars": [
    {
     "key": "ZZE 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    }
   ]
  },
@@ -726,233 +726,233 @@
   "bars": [
    {
     "key": "ZZ00 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ01 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ02 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ03 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ04 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ05 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ06 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ07 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ08 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ09 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ10 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ11 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ12 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ13 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ14 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ15 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ16 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ17 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ18 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ19 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      200
     ],
-    "sha256": "28800a698ff6e791a1a12881fc3a18f3303028f20ee7896ec5877eb57e3f3700"
+    "sha256": "b228f6b35184e0ca439ac80f7a54f632d5bba3f8148f293f5b65fa037467b327"
    },
    {
     "key": "ZZ20 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ21 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      100
     ],
-    "sha256": "e3d3b13cc2b12bf8c2b65631913aa7d68aa7add2859595d7d9955bfb819998c7"
+    "sha256": "81d18106ebfc33bc0f602dd7c2ab64aae968989d5e85a7e3dbc6019f86132391"
    },
    {
     "key": "ZZ22 1 day",
-    "count": 513,
+    "count": 500,
     "first": "2024-11-11",
     "last": "2026-11-09",
     "closes": [
      200
     ],
-    "sha256": "28800a698ff6e791a1a12881fc3a18f3303028f20ee7896ec5877eb57e3f3700"
+    "sha256": "b228f6b35184e0ca439ac80f7a54f632d5bba3f8148f293f5b65fa037467b327"
    }
   ]
  }

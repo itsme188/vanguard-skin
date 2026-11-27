@@ -260,8 +260,12 @@ describe("undefined and a non-empty list answer as before", () => {
     // Re-captured 2026-11-15 for the one-return-per-session rule
     // (foldReturnsIntoSessions): only risk and riskScopeFloor volatility
     // and sharpeRatio changed; every other field is identical.
+    // Re-captured 2026-11-27 for the 2024-2025 NYSE closures added to
+    // market-holidays.ts (2025-01-09, 01-20 and 02-17 fall in this fixture's
+    // window, so their returns now fold into the next session): again only
+    // risk and riskScopeFloor volatility and sharpeRatio changed.
     expect(createHash("sha256").update(json).digest("hex")).toBe(
-      "1e16d775f8809a40268eb8e78e96653ce4f3ff6f16288744ef3601d667a3d222",
+      "b650f6ba8c13ab4fb0ca574c00116a2822313b8b9e4aadd1a020ab1846bff947",
     );
   });
 

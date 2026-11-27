@@ -24,6 +24,36 @@ import { addDays } from "@/lib/calendar/date-utils";
 
 /** YYYY-MM-DD strings the NYSE is fully closed. Keep sorted by date. */
 export const NYSE_FULL_CLOSURES: readonly string[] = [
+  // ── 2024 ──
+  // Source: ICE/NYSE Group release "NYSE Group Announces 2024, 2025 and 2026
+  // Holiday and Early Closings Calendar" (2023-11-10), read 2026-11-27:
+  // https://ir.theice.com/press/news-details/2023/NYSE-Group-Announces-2024-2025-and-2026-Holiday-and-Early-Closings-Calendar/default.aspx
+  // nyse.com's hours page no longer shows 2024-2025. Cross-checked read-only
+  // against stored SPY daily bars (no bar on any of these days).
+  "2024-01-01", // New Year's Day
+  "2024-01-15", // Martin Luther King, Jr. Day
+  "2024-02-19", // Washington's Birthday (Presidents Day)
+  "2024-03-29", // Good Friday
+  "2024-05-27", // Memorial Day
+  "2024-06-19", // Juneteenth
+  "2024-07-04", // Independence Day
+  "2024-09-02", // Labor Day
+  "2024-11-28", // Thanksgiving Day
+  "2024-12-25", // Christmas Day
+  // ── 2025 ── (same release as 2024, plus the one unscheduled closure below)
+  "2025-01-01", // New Year's Day
+  "2025-01-09", // National Day of Mourning (former President Carter). Unscheduled:
+  // ICE release 2024-12-30, https://ir.theice.com/press/news-details/2024/The-New-York-Stock-Exchange-Will-Close-Markets-on-January-9-to-Honor-the-Passing-of-Former-President-Jimmy-Carter-on-National-Day-of-Mourning/default.aspx
+  // (found because SPY had no bar that day).
+  "2025-01-20", // Martin Luther King, Jr. Day
+  "2025-02-17", // Washington's Birthday (Presidents Day)
+  "2025-04-18", // Good Friday
+  "2025-05-26", // Memorial Day
+  "2025-06-19", // Juneteenth
+  "2025-07-04", // Independence Day
+  "2025-09-01", // Labor Day
+  "2025-11-27", // Thanksgiving Day
+  "2025-12-25", // Christmas Day
   // ── 2026 ──
   "2026-01-01", // New Year's Day
   "2026-01-19", // Martin Luther King, Jr. Day
@@ -74,6 +104,25 @@ export const NYSE_EARLY_CLOSE_YEARS: readonly number[] = Object.freeze([2026, 20
 /** The Eastern close time of a listed early-close day, or null on any other day. */
 export function earlyCloseTime(date: string): string | null {
   return Object.prototype.hasOwnProperty.call(NYSE_EARLY_CLOSES, date) ? NYSE_EARLY_CLOSES[date] : null;
+}
+
+/**
+ * The span NYSE_FULL_CLOSURES lists completely (every full closure of these
+ * years is in it). Extend with the list, from the NYSE calendar only.
+ */
+const CLOSURES_COVERED_FROM = "2024-01-01";
+const CLOSURES_COVERED_TO = "2027-12-31";
+
+/**
+ * True when every date from `from` through `to` (YYYY-MM-DD, inclusive) lies in
+ * the span whose closures are fully listed. Outside it a weekday may be a
+ * holiday this file does not know, so a caller that needs the next trading day
+ * must refuse rather than guess.
+ */
+export function nyseClosuresCover(from: string, to: string): boolean {
+  const lo = from < to ? from : to;
+  const hi = from < to ? to : from;
+  return lo >= CLOSURES_COVERED_FROM && hi <= CLOSURES_COVERED_TO;
 }
 
 const HOLIDAY_SET = new Set(NYSE_FULL_CLOSURES);
