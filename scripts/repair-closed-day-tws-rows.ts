@@ -30,8 +30,11 @@
  *
  * Output is counts per table and per date only, never a figure.
  *
- * The holiday list in lib/calendar/market-holidays.ts starts at 2026; an older
- * holiday is not detected (weekends always are).
+ * The holiday list in lib/calendar/market-holidays.ts starts at 2024; an older
+ * holiday is not detected (weekends always are). A dry run now also plans to
+ * delete tws prices dated on 2024-2025 US holidays, and a non-US listing's price
+ * on a US holiday (possibly a real foreign close) is in scope by the 2026-10-26
+ * ruling, so read the plan before any --apply.
  *
  * Usage (from the repo root; dry run is the default):
  *   REPAIR_DB_PATH=/path/to/copy.db npx tsx scripts/repair-closed-day-tws-rows.ts

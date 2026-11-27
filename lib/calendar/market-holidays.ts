@@ -7,6 +7,10 @@
  * against Kiplinger / Fidelity / AARP. 2027 from the NYSE 2025–2027 announcement
  * plus federal observance rules (Sat holiday → preceding Fri; Sun → following Mon).
  *
+ * 2024-2025 were added 2026-11-27 from the ICE/NYSE Group release of 2023-11-10
+ * (nyse.com no longer shows those years), plus the unscheduled 2025-01-09 closure
+ * from the ICE release of 2024-12-30; sources sit beside the entries.
+ *
  * IMPORTANT (verify-external-truth rule): re-verify against
  * nyse.com/markets/hours-calendars before extending past 2027. The classic trap
  * is the observed-day shift — e.g. Jul 4 2026 is a Saturday, so the FULL closure

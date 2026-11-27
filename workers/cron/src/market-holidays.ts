@@ -5,6 +5,9 @@
  *
  * Verified 2026-05-29 against the NYSE 2026 trading calendar. Only FULL-day
  * closures belong here (early-close days keep the market open → emails send).
+ * 2024-2025 entries (added 2026-11-27) come from the ICE/NYSE Group release of
+ * 2023-11-10, plus the unscheduled 2025-01-09 closure (ICE release 2024-12-30);
+ * full sources are beside the Mac copy.
  * Re-verify against nyse.com/markets/hours-calendars before extending past 2027.
  */
 

@@ -779,6 +779,8 @@ describe("auto-refresh Step 7", () => {
  * the per-security body moved into `captureDailyBarsForSecurity`: the batch's
  * results, its requests, its logs and every stored bar, per scenario, must
  * stay exactly the same.
+ * Re-captured 2026-11-27: synthetic sessions follow isMarketClosed; only counts,
+ * hashes, the first date and deletion counts moved when 2024-2025 closures were added.
  */
 describe("batch pin: runDailyBarCapture output is unchanged by the S2 refactor", () => {
   const PIN_PATH = path.join(process.cwd(), "tests/fixtures/daily-bar-capture-pin.json");
@@ -967,6 +969,8 @@ describe("batch pin: runDailyBarCapture output is unchanged by the S2 refactor",
     for (const s of scenarios) actual.push(await runScenario(s));
     // Frozen once (2026-11-24) from the code before the refactor, by a one-off write of
     // `JSON.stringify(actual, null, 1)` to PIN_PATH. Never regenerate it to make this pass.
+    // Re-captured 2026-11-27: synthetic sessions follow isMarketClosed; only counts, hashes,
+    // the first date and deletion counts moved when 2024-2025 closures were added.
     const frozen = JSON.parse(fs.readFileSync(PIN_PATH, "utf8"));
     expect(JSON.parse(JSON.stringify(actual))).toStrictEqual(frozen);
   }, 60_000);
