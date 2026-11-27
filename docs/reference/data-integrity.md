@@ -583,3 +583,19 @@ Every backup of the database comes from `takeBackup` (`lib/backup/`). Never `cp`
 Run `npm run backup:restore-test` after any month in which backups rolled.
 
 `npm run seed:demo -- --replace` now takes its safety copy through `takeBackup` too.
+
+## 21. IBKR trade date and the evening rollover (2026-11-27)
+
+IBKR books a US-stock fill made at 20:00 Eastern or later to the NEXT trading day, and its statements file it there. The app follows the same rule.
+
+**The rule.** `tradeDateOfExecution` (`lib/calendar/trade-date-rollover.ts`): a statement stamp at or after `TRADE_DATE_ROLLOVER_ET` ("20:00") Eastern, or on a closed day, rolls to the next NYSE trading day. The parser applies it only to Trades rows with Asset Category "Stocks", currency USD, in a statement whose `WhenGenerated` time zone is EST or EDT. Any other row keeps its printed date; an evening or closed-day stamp on such a row adds a warning that says why. Corporate Actions and cash rows are never rolled.
+
+**What stays the clock date.** The source key, so a re-import of an older statement still dedupes. The full stamp is kept in an `IBKR execution time:` note line on every Trades row; read it with `readIbkrExecutionTime`, never by parsing notes by hand.
+
+**Calendar coverage.** `NYSE_FULL_CLOSURES` (Mac and Worker, parity-pinned) lists 2024 to 2027, from the exchange's releases only. A needed roll outside the listed years is refused: the parser keeps the printed date and warns, the repair lists the row. A weekday stamp before 20:00 never needs the calendar. Adding years widens `isMarketClosed` for every caller (volatility, Sharpe, session counts), so it is a published-figure change; record it.
+
+**Replay order.** `ibkrTradeOrderKey` is the one ordering key within a trade date (untimed buys, earlier-day fills that roll onto the date, same-day fills, untimed sells). The lot engine, trade-review replay and the mixed-split repair all call it.
+
+**Stored history.** Rows imported before this rule carry the clock date. `scripts/repair-ibkr-overnight-trade-dates.ts` re-dates them from the original statement files only (a manifest of batch and file), lists what it cannot explain (`no_statement_row`, `date_mismatch`, `out_of_scope`, `calendar_not_covered`, `unreadable_stamp`) and leaves those rows alone. Rehearse on a copy, then recompute tax lots on that copy, before any live apply.
+
+**Evening live writes.** `liveWriteSkipReason` (`lib/calendar/live-write-gate.ts`) stops every live writer (TWS sync, Step 3 price snapshot, streaming Save, Web API holdings and quote prices) from writing rows dated today after 20:00 Eastern on a trading day, checked at the start and again just before the write. Metadata and the quote cache still update. Nothing is ever dated tomorrow.
