@@ -121,6 +121,17 @@ describe("IBKR Trades: trade date versus clock date", () => {
     expect(r.warnings.filter((w) => w.includes("not rolled"))).toHaveLength(1);
   });
 
+  it("a Forex row stamped in the evening keeps its clock date with no per-row warning (review M5)", () => {
+    // A currency conversion's trade date never followed the 20:00 stock rule;
+    // with 23x5 trading, evening conversions are routine.
+    const forex = (stamp: string) =>
+      `Trades,Data,Order,Forex,JPY,U0000000,USD.JPY,"${stamp}",-1000,150,150,150000,-2,0,0,0,`;
+    const r = parse([TRADES_HEADER, forex("2026-12-07, 21:00:00"), forex("2026-12-05, 10:00:00")]);
+    expect(r.warnings.filter((w) => w.includes("not rolled"))).toEqual([]);
+    for (const tx of r.transactions) expect(["2026-12-07", "2026-12-05"]).toContain(tx.tradeDate);
+    expect(r.transactions.map((tx) => tx.tradeDate).sort()).toEqual(["2026-12-05", "2026-12-07"]);
+  });
+
   it("does not warn about an out-of-scope row stamped in the regular session", () => {
     const r = parse([TRADES_HEADER, stockRow("2026-12-07, 11:00:00", { currency: "JPY" })]);
     expect(r.warnings.filter((w) => w.includes("not rolled"))).toEqual([]);

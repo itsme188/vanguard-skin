@@ -417,7 +417,10 @@ export function parseIbkrActivity(
                 : "the statement has no WhenGenerated time zone"
               : null;
       if (outOfScope) {
-        if (wouldRoll) {
+        // Forex is left out of the warning (review M5): a currency
+        // conversion's trade date never followed the 20:00 stock rule, and
+        // with 23x5 trading evening conversions are routine.
+        if (wouldRoll && assetCategory !== "Forex") {
           warnings.push(
             `Trades: ${symbol} stamped ${dateTime}: not rolled to the next trade date (${outOfScope}); kept the date as printed, ${clockDate}`
           );
