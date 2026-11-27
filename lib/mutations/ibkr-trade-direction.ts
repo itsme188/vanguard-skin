@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import type { ParsedTransaction } from "@/lib/import/types";
-import { readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
+import { readIbkrExecutionTime, readIbkrTradeDirection } from "@/lib/import/ibkr-trade-direction";
 import { bumpTaxGenerationIfPresent } from "@/lib/compute/tax-convention";
 
 /** Backfill evidence only, never rewrite cash, quantity, identities or source keys. */
@@ -19,7 +19,10 @@ export function backfillIbkrTradeDirection(
         id: number; trade_date: string; quantity: number; amount: number; notes: string | null; symbol: string;
       } | undefined;
       if (!row) { report.refused++; continue; }
-      if (row.trade_date !== tx.tradeDate || row.symbol !== tx.symbol ||
+      // A row imported before the trade-date rule still carries the clock
+      // date; the parser now gives the trade date. Either one is the same fill.
+      const clockDate = readIbkrExecutionTime(tx.notes)?.slice(0, 10);
+      if ((row.trade_date !== tx.tradeDate && row.trade_date !== clockDate) || row.symbol !== tx.symbol ||
           tx.quantity == null || tx.amount == null ||
           Math.abs(row.quantity - tx.quantity) > 1e-8 || Math.abs(row.amount - tx.amount) > 0.005) {
         report.refused++; continue;

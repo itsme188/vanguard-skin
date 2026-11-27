@@ -1,4 +1,10 @@
-import { ibkrTradeDirectionNote } from "../ibkr-trade-direction";
+import { ibkrExecutionTimeNote, ibkrTradeDirectionNote } from "../ibkr-trade-direction";
+import {
+  parseExecutionStamp,
+  TRADE_DATE_ROLLOVER_ET,
+  tradeDateOfExecution,
+} from "@/lib/calendar/trade-date-rollover";
+import { isMarketClosed } from "@/lib/calendar/market-holidays";
 import type {
   ParsedImportResult,
   ParsedTransaction,
@@ -68,6 +74,22 @@ function getStatementPeriodEnd(rows: CsvRow[]): string {
   }
   return "";
 }
+
+/**
+ * The time zone IBKR printed on the statement's `WhenGenerated` line
+ * ("2026-08-03, 16:57:47 EDT" → "EDT"). IBKR prints every statement time in
+ * that zone. Null when the line is missing or carries no zone.
+ */
+function getStatementTimeZone(rows: CsvRow[]): string | null {
+  const row = rows.find(
+    (r) => r.section === "Statement" && r.discriminator === "Data" && r.fields[0] === "WhenGenerated"
+  );
+  const value = row?.fields.slice(1).join(",").trim() ?? "";
+  const m = /\d{2}:\d{2}:\d{2}\s+(\S+)$/.exec(value);
+  return m ? m[1] : null;
+}
+
+const EASTERN_ZONES = new Set(["EST", "EDT"]);
 
 function formatDate(dateStr: string): string {
   const d = new Date(dateStr);
@@ -346,6 +368,16 @@ export function parseIbkrActivity(
   const idxProceeds = tCol["Proceeds"] ?? 9;
   const idxComm = tCol["Comm/Fee"] ?? 10;
   const idxCode = tCol["Code"];
+  const idxCurrency = tCol["Currency"] ?? 2;
+
+  // Trade date (plan 2026-11-27, D1-D3): IBKR books a US-stock fill stamped
+  // 20:00 Eastern or later, or on a closed day, to the NEXT trading day. The
+  // roll applies only to a USD "Stocks" row in a statement printed in Eastern
+  // time; every other row keeps its clock date. The source key always keeps
+  // the CLOCK date so a re-import of an older statement still dedupes, and the
+  // clock stamp itself is kept in the notes.
+  const statementZone = getStatementTimeZone(rows);
+  const easternStatement = statementZone != null && EASTERN_ZONES.has(statementZone);
 
   for (const row of rows) {
     if (
@@ -364,9 +396,46 @@ export function parseIbkrActivity(
       const proceeds = parseFloat(row.fields[idxProceeds]);
       const commFeeRaw = parseFloat(row.fields[idxComm]);
       const commFee = isNaN(commFeeRaw) ? undefined : Math.abs(commFeeRaw);
-      const tradeDate = parseDatetime(dateTime);
+      const clockDate = parseDatetime(dateTime);
 
       if (isNaN(quantity) || !symbol) continue;
+
+      const currency = row.fields[idxCurrency] ?? "";
+      const stamp = parseExecutionStamp(dateTime ?? "");
+      const wouldRoll =
+        stamp != null &&
+        (stamp.time.slice(0, 5) >= TRADE_DATE_ROLLOVER_ET || isMarketClosed(stamp.date));
+      let tradeDate = clockDate;
+      const outOfScope =
+        assetCategory !== "Stocks"
+          ? `asset category "${assetCategory}"`
+          : currency !== "USD"
+            ? `currency ${currency || "(blank)"}, not a US-dollar stock`
+            : !easternStatement
+              ? statementZone
+                ? `statement time zone ${statementZone} is not Eastern (EST/EDT)`
+                : "the statement has no WhenGenerated time zone"
+              : null;
+      if (outOfScope) {
+        if (wouldRoll) {
+          warnings.push(
+            `Trades: ${symbol} stamped ${dateTime}: not rolled to the next trade date (${outOfScope}); kept the date as printed, ${clockDate}`
+          );
+        }
+      } else {
+        const result = tradeDateOfExecution(dateTime ?? "");
+        if ("tradeDate" in result) {
+          tradeDate = result.tradeDate;
+        } else if (result.refused === "calendar_not_covered") {
+          warnings.push(
+            `Trades: ${symbol} stamped ${dateTime}: not rolled to the next trade date because the NYSE holiday calendar does not cover that date; kept the date as printed, ${clockDate}`
+          );
+        } else {
+          warnings.push(
+            `Trades: ${symbol} stamped "${dateTime}": the execution time could not be read, so the trade date was not checked; kept the date as printed, ${clockDate}`
+          );
+        }
+      }
 
       const isBuy = quantity > 0;
       if (tradePrice === undefined) {
@@ -375,6 +444,9 @@ export function parseIbkrActivity(
         );
       }
       const directionNote = ibkrTradeDirectionNote(idxCode == null ? "" : row.fields[idxCode] ?? "", dateTime);
+      const tradeNotes = [ibkrExecutionTimeNote(dateTime ?? ""), directionNote]
+        .filter((n): n is string => !!n)
+        .join("\n");
 
       // Real statements label option trades "Equity and Index Options" —
       // match by substring like the Open Positions section does, never by
@@ -394,9 +466,9 @@ export function parseIbkrActivity(
           amount: proceeds,
           pricePerShare: tradePrice,
           fees: commFee,
-          ...(directionNote ? { notes: directionNote } : {}),
+          ...(tradeNotes ? { notes: tradeNotes } : {}),
           sourceKey: uniqueKey(
-            `ibkr:trade:${tradeDate}:${effectiveSymbol}:${quantity}:${proceeds}`
+            `ibkr:trade:${clockDate}:${effectiveSymbol}:${quantity}:${proceeds}`
           ),
         });
 
@@ -420,9 +492,9 @@ export function parseIbkrActivity(
           amount: proceeds,
           pricePerShare: tradePrice,
           fees: commFee,
-          ...(directionNote ? { notes: directionNote } : {}),
+          ...(tradeNotes ? { notes: tradeNotes } : {}),
           sourceKey: uniqueKey(
-            `ibkr:trade:${tradeDate}:${symbol}:${quantity}:${proceeds}`
+            `ibkr:trade:${clockDate}:${symbol}:${quantity}:${proceeds}`
           ),
         });
 

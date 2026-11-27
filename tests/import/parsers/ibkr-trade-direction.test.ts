@@ -12,6 +12,9 @@ describe("IBKR direction evidence",()=>{
  });
  it("does not interpret incidental letters in another broker code as open/close",()=>{
    const row='Trades,Data,Order,Stocks,USD,TEST,"2026-08-28, 10:28:55",-10,100,100,1000,-1,0,0,0,Co;CP';
-   expect(parseIbkrActivity(header+"\n"+row,"test.csv").transactions[0].notes).toBeUndefined();
+   const notes=parseIbkrActivity(header+"\n"+row,"test.csv").transactions[0].notes;
+   expect(readIbkrTradeDirection(notes)).toBeNull();
+   // Only the execution-time line, which every Trades row carries (2026-11-27).
+   expect(notes).toBe("IBKR execution time: 2026-08-28 10:28:55");
  });
 });

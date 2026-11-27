@@ -356,7 +356,10 @@ describe("IBKR activity parser — non-USD Dividends / Fees / Deposits & Withdra
       '{"accountName":"IBKR","tradeDate":"2025-01-20","type":"WITHDRAWAL","amount":-3224.5,"isExternalFlow":true,"notes":"Disbursement Initiated by User","sourceKey":"ibkr:dw:2025-01-20:-3224.5:Disbursement Initiated by User"}]';
     const result = parseIbkrActivity(fixture, "ibkr-activity-sample.csv");
     expect(JSON.stringify(result.transactions.filter((t) => CASH_TYPES.includes(t.type)))).toBe(before);
-    expect(JSON.stringify(result.transactions)).toHaveLength(1654);
+    // 1654 before the 2026-11-27 trade-date rule; each of the two Trades rows
+    // now also carries an "IBKR execution time: ..." note line (+42 each).
+    // Dates and source keys are unchanged (both fills are regular-session).
+    expect(JSON.stringify(result.transactions)).toHaveLength(1738);
     expect(result.warnings).toEqual([]);
   });
 
