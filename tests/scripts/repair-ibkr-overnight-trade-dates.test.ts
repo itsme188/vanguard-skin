@@ -9,6 +9,7 @@ import { readIbkrExecutionTime, readIbkrTradeDirection } from "@/lib/import/ibkr
 import { getTaxInputGeneration } from "@/lib/compute/tax-convention";
 import {
   applyIbkrTradeDateRepair,
+  formatIbkrTradeDateRepairReport,
   planIbkrTradeDateRepair,
 } from "@/lib/repair/ibkr-overnight-trade-dates";
 
@@ -273,9 +274,70 @@ describe("repair of stored IBKR evening trade dates", () => {
     expect(db.prepare("SELECT * FROM trade_roundtrips ORDER BY id").all()).toEqual(tripsBefore);
   });
 
-  it("ignores stored rows in batches the manifest does not name", () => {
+  it("leaves stored rows in batches the manifest does not name alone, and counts them (M2)", () => {
     const plan = planIbkrTradeDateRepair(db, []);
-    expect(plan).toEqual({ changes: [], unexplained: [], affectedRoundTrips: [] });
+    expect(plan.changes).toEqual([]);
+    expect(plan.unexplained).toEqual([]);
+    expect(plan.affectedRoundTrips).toEqual([]);
+    expect(plan.outsideManifest).toEqual({ rows: allTradeRows().length, batchIds: [batchId] });
+    const lines = formatIbkrTradeDateRepairReport(plan, { statements: 0, list: true });
+    expect(lines).toContain(`ibkr:trade: rows in batches the manifest does not name: ${allTradeRows().length}`);
+    expect(lines).toContain(`  batch ids: ${batchId}`);
+  });
+
+  it("counts a stored row with no import batch as outside the manifest", () => {
+    db.prepare("UPDATE transactions SET import_batch_id = NULL WHERE source_key=?").run(KEY_DAY);
+    const plan = planIbkrTradeDateRepair(db, statements());
+    expect(plan.outsideManifest).toEqual({ rows: 1, batchIds: [null] });
+    expect(formatIbkrTradeDateRepairReport(plan, { statements: 1, list: true })).toContain("  batch ids: (no batch)");
+  });
+
+  it("a fully named manifest leaves nothing outside it", () => {
+    const plan = planIbkrTradeDateRepair(db, statements());
+    expect(plan.outsideManifest).toEqual({ rows: 0, batchIds: [] });
+  });
+
+  it("--list prints ids only: per reason, the affected round trips and the unnamed batches (M1)", () => {
+    const evening = db
+      .prepare("SELECT account_id, security_id FROM transactions WHERE source_key=?")
+      .get(KEY_EVENING) as { account_id: number; security_id: number };
+    const review = Number(
+      db
+        .prepare(
+          `INSERT INTO trade_reviews (account_id, period_start, period_end, total_trades, winning_trades, losing_trades,
+             win_rate, total_realized_pnl, review_markdown)
+           VALUES (?, '2026-12-01', '2026-12-31', 1, 1, 0, 1, 20, 'synthetic')`,
+        )
+        .run(evening.account_id).lastInsertRowid,
+    );
+    const trip = Number(
+      db
+        .prepare(
+          `INSERT INTO trade_roundtrips (review_id, account_id, security_id, symbol, entry_date, entry_price, entry_quantity,
+             entry_cost, exit_date, exit_price, exit_quantity, exit_proceeds, holding_days, realized_pnl, return_pct)
+           VALUES (?, ?, ?, 'TEST', '2026-12-07', 100, 5, 500, '2026-12-09', 104, 5, 520, 2, 20, 4)`,
+        )
+        .run(review, evening.account_id, evening.security_id).lastInsertRowid,
+    );
+    const plan = planIbkrTradeDateRepair(db, statements());
+
+    const counts = formatIbkrTradeDateRepairReport(plan, { statements: 1, list: false });
+    const listed = formatIbkrTradeDateRepairReport(plan, { statements: 1, list: true });
+    // Without --list: counts only, the same lines the dry run printed before.
+    expect(counts).toContain("unexplained date_mismatch: 1");
+    expect(counts.some((l) => l.includes("ids:"))).toBe(false);
+    // With --list: every count line is kept, and each is followed by its ids.
+    for (const line of counts) expect(listed).toContain(line);
+    const idsAfter = (heading: string) => listed[listed.indexOf(heading) + 1];
+    expect(idsAfter("unexplained date_mismatch: 1")).toBe(`  ids: ${row(KEY_MISMATCH).id}`);
+    expect(idsAfter("unexplained out_of_scope: 1")).toBe(`  ids: ${row(KEY_OUT).id}`);
+    expect(idsAfter("unexplained calendar_not_covered: 1")).toBe(`  ids: ${row(KEY_UNCOVERED).id}`);
+    expect(idsAfter("unexplained unreadable_stamp: 1")).toBe(`  ids: ${row(KEY_UNREADABLE).id}`);
+    expect(idsAfter("unexplained no_statement_row: 0")).toBe("  ids: none");
+    expect(idsAfter("affected saved round trips (listed, not rewritten): 1")).toBe(`  ids: ${trip}`);
+    // No symbol, date or amount reaches the output.
+    const text = listed.join("\n");
+    expect(text).not.toMatch(/TEST|20\d\d-\d\d-\d\d|1000|-500|520/);
   });
 });
 
@@ -297,6 +359,11 @@ describe("repair script contract", () => {
     const opened = src.indexOf("new Database(dbPath");
     expect(printed).toBeGreaterThan(-1);
     expect(opened).toBeGreaterThan(printed);
+  });
+
+  it("prints the planner's report, with ids only under --list", () => {
+    expect(src).toContain('args.includes("--list")');
+    expect(src).toContain("formatIbkrTradeDateRepairReport(plan, { statements: statements.length, list })");
   });
 
   it("backs up through takeBackup before applying and names the recompute rehearsal next", () => {

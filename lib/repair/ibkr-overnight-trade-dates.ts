@@ -74,7 +74,21 @@ export interface IbkrTradeDateRepairPlan {
   unexplained: Array<{ id: number; reason: IbkrTradeDateUnexplainedReason }>;
   /** trade_roundtrips ids on a re-dated row's account, security and old date. Listed only. */
   affectedRoundTrips: number[];
+  /**
+   * Stored `ibkr:trade:` rows whose import batch the manifest does not name
+   * (a null batch id is a row with no batch). They are left alone; the count
+   * is printed so a forgotten statement never looks like a clean run.
+   */
+  outsideManifest: { rows: number; batchIds: Array<number | null> };
 }
+
+export const IBKR_TRADE_DATE_UNEXPLAINED_REASONS: IbkrTradeDateUnexplainedReason[] = [
+  "no_statement_row",
+  "date_mismatch",
+  "out_of_scope",
+  "calendar_not_covered",
+  "unreadable_stamp",
+];
 
 interface StoredRow {
   id: number;
@@ -229,11 +243,59 @@ export function planIbkrTradeDateRepair(
     }
   }
 
+  const outside = db
+    .prepare(
+      `SELECT import_batch_id AS batchId, COUNT(*) AS n FROM transactions
+        WHERE source_key LIKE '${TRADE_KEY_PREFIX}%' GROUP BY import_batch_id`,
+    )
+    .all() as Array<{ batchId: number | null; n: number }>;
+  const unnamed = outside.filter((b) => b.batchId == null || !seenBatches.has(b.batchId));
+
   return {
     changes,
     unexplained,
     affectedRoundTrips: [...trips].sort((a, b) => a - b),
+    outsideManifest: {
+      rows: unnamed.reduce((sum, b) => sum + b.n, 0),
+      // A row with no batch (null) is listed first.
+      batchIds: unnamed
+        .map((b) => b.batchId)
+        .sort((a, b) => (a == null ? -1 : b == null ? 1 : a - b)),
+    },
   };
+}
+
+/**
+ * The dry-run report, one line per entry. Counts only, unless `list` is set:
+ * then each count is followed by the ids behind it (transaction ids per
+ * reason, round-trip ids, batch ids). Never a symbol, date or amount.
+ */
+export function formatIbkrTradeDateRepairReport(
+  plan: IbkrTradeDateRepairPlan,
+  options: { statements: number; list: boolean },
+): string[] {
+  const ids = (values: Array<number | null>) =>
+    `  ${values.length === 0 ? "ids: none" : `ids: ${values.join(", ")}`}`;
+  const lines: string[] = [];
+  const redated = plan.changes.filter((c) => c.from !== c.to).length;
+  lines.push(`statements: ${options.statements}`);
+  lines.push(
+    `changes: ${plan.changes.length} (re-dated ${redated}, execution-time line only ${plan.changes.length - redated})`,
+  );
+  lines.push(`month-crossers: ${plan.changes.filter((c) => c.crossesMonth).length}`);
+  for (const reason of IBKR_TRADE_DATE_UNEXPLAINED_REASONS) {
+    const rows = plan.unexplained.filter((u) => u.reason === reason).map((u) => u.id);
+    lines.push(`unexplained ${reason}: ${rows.length}`);
+    if (options.list) lines.push(ids(rows));
+  }
+  lines.push(`affected saved round trips (listed, not rewritten): ${plan.affectedRoundTrips.length}`);
+  if (options.list) lines.push(ids(plan.affectedRoundTrips));
+  lines.push(`ibkr:trade: rows in batches the manifest does not name: ${plan.outsideManifest.rows}`);
+  if (options.list) {
+    const batches = plan.outsideManifest.batchIds.map((b) => (b == null ? "(no batch)" : String(b)));
+    lines.push(`  batch ids: ${batches.length === 0 ? "none" : batches.join(", ")}`);
+  }
+  return lines;
 }
 
 export function applyIbkrTradeDateRepair(

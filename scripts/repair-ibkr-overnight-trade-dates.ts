@@ -8,14 +8,17 @@
  *
  * Usage (from the repo root; dry run is the default):
  *   npx tsx scripts/repair-ibkr-overnight-trade-dates.ts --db /path/to/copy.db --manifest /path/manifest.json
- *   REPAIR_DB_PATH=/path/to/copy.db npx tsx scripts/repair-ibkr-overnight-trade-dates.ts --manifest /path/manifest.json [--apply]
+ *   REPAIR_DB_PATH=/path/to/copy.db npx tsx scripts/repair-ibkr-overnight-trade-dates.ts --manifest /path/manifest.json [--list] [--apply]
  *
  * Manifest (the direction backfill's format): [{ "batchId": 123, "path": "/absolute/original-statement.csv" }].
  * Each batch's import_batches.filename must equal the file's basename. Keep a
  * real manifest under gitignored data/repair-configs/.
  *
  * There is no default database. The dry run opens it read-only and prints
- * counts only (no amounts, symbols or dates). --apply takes a backup through
+ * counts only (no amounts, symbols or dates), including the stored
+ * `ibkr:trade:` rows in batches the manifest does not name. --list adds the
+ * ids behind each count: transaction ids per reason, the affected round-trip
+ * ids and the unnamed batch ids (ids only). --apply takes a backup through
  * takeBackup, writes trade_date and notes only, and bumps tax_input_generation
  * once when a row changed. It does not recompute lots or touch saved trade
  * reviews: rehearse scripts/recompute-tax-lots-v2.ts on the same database next.
@@ -28,17 +31,9 @@ import { parseIbkrActivity } from "../lib/import/parsers/ibkr-activity";
 import { takeBackup } from "../lib/backup/take-backup";
 import {
   applyIbkrTradeDateRepair,
+  formatIbkrTradeDateRepairReport,
   planIbkrTradeDateRepair,
-  type IbkrTradeDateUnexplainedReason,
 } from "../lib/repair/ibkr-overnight-trade-dates";
-
-const REASONS: IbkrTradeDateUnexplainedReason[] = [
-  "no_statement_row",
-  "date_mismatch",
-  "out_of_scope",
-  "calendar_not_covered",
-  "unreadable_stamp",
-];
 
 function optionValue(args: string[], key: string): string | undefined {
   const i = args.indexOf(key);
@@ -69,6 +64,7 @@ async function main() {
   if (!dbArg) throw new Error("No database named. Pass --db <path> or set REPAIR_DB_PATH (there is no default)");
   const dbPath = path.resolve(dbArg);
   const apply = args.includes("--apply");
+  const list = args.includes("--list");
   console.log(`Database: ${dbPath}`);
 
   const manifestPath = optionValue(args, "--manifest");
@@ -89,14 +85,9 @@ async function main() {
     });
 
     const plan = planIbkrTradeDateRepair(db, statements);
-    const redated = plan.changes.filter((c) => c.from !== c.to).length;
-    console.log(`statements: ${statements.length}`);
-    console.log(`changes: ${plan.changes.length} (re-dated ${redated}, execution-time line only ${plan.changes.length - redated})`);
-    console.log(`month-crossers: ${plan.changes.filter((c) => c.crossesMonth).length}`);
-    for (const reason of REASONS) {
-      console.log(`unexplained ${reason}: ${plan.unexplained.filter((u) => u.reason === reason).length}`);
+    for (const line of formatIbkrTradeDateRepairReport(plan, { statements: statements.length, list })) {
+      console.log(line);
     }
-    console.log(`affected saved round trips (listed, not rewritten): ${plan.affectedRoundTrips.length}`);
 
     if (!apply) {
       console.log("dry run: nothing written. Pass --apply to write.");
