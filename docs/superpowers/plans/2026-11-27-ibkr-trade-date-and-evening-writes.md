@@ -408,7 +408,8 @@ Each step needs the owner's own go-ahead in chat.
    6. Quit the app; apply on live; recompute with `--apply --live`.
 
    **Acceptance (R10):**
-   - Every change is explained by its statement row, and `unexplained` is reviewed by the owner.
+   - Every change is explained by its statement row, and `unexplained` is reviewed by the owner. The dry run's `--list` prints the ids behind each count (final review M1).
+   - The count of `ibkr:trade:` rows in batches the manifest does not name is zero, or each listed batch is explained (final review M2).
    - The rehearsal summary by sale year shows only the expected moves: holding-period flips, wash-sale flags and month-crossers listed.
    - The lot integrity scan has no new critical finding at any statement anchor.
    - `scripts/reconcile-tax-report-vs-broker.ts` run per year shows fewer UNMATCHED/EXTRA pairs, never more.
@@ -423,3 +424,4 @@ Each step needs the owner's own go-ahead in chat.
    - `WhenGenerated` is Eastern.
    - Evening fills appear in the statement that contains their trade date.
    - The import shows zero lot drift at the month-end anchor.
+   - The Trades Asset Category label for stocks is exactly "Stocks" (final review M4: the parser rolls only that exact label).
