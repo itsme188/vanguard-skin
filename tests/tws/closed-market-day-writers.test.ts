@@ -205,9 +205,15 @@ describe("snapshotToDb on a closed market day", () => {
     expect(route).toContain("pricesSaved, skippedReason");
     const hook = readFileSync(path.join(process.cwd(), "lib/hooks/useStreamingQuotes.ts"), "utf8");
     expect(hook).toContain("readMutationResult");
+    // The words live in one module (lib/ui/live-write-skip-message.ts, pinned
+    // byte-for-byte in tests/calendar/live-write-gate.test.ts); the Save
+    // button and the sync result both read it.
     const ui = readFileSync(path.join(process.cwd(), "app/dashboard/components/TwsStatus.tsx"), "utf8");
-    expect(ui).toContain('saved.skippedReason === "market_closed"');
-    expect(ui).toContain("Market closed today: nothing dated today stored");
+    expect(ui).toContain('liveWriteSkipMessage(saved.skippedReason, "save"');
+    expect(ui).toContain('liveWriteSkipMessage(d.skippedReason, "sync"');
+    const words = readFileSync(path.join(process.cwd(), "lib/ui/live-write-skip-message.ts"), "utf8");
+    expect(words).toContain("Market closed today: nothing dated today stored");
+    expect(words).toContain("Market closed today: positions read, nothing dated today stored");
   });
 
   it("writes the price row on a trading day", async () => {
@@ -216,5 +222,182 @@ describe("snapshotToDb on a closed market day", () => {
     expect(db.prepare("SELECT date, source FROM prices").all()).toEqual([
       { date: TRADING_DAY, source: "tws" },
     ]);
+  });
+});
+
+// ── After the 20:00 Eastern trade-date rollover (plan 2026-11-27, D6/D7) ──
+// Mon 2026-12-07 is a trading day. 21:30 EST is after the rollover; 15:00 is
+// the regular session. A clock is injected; no asOfDate is passed, so the
+// writer dates the row from that same clock.
+const ROLL_DAY = "2026-12-07";
+const AT_2130 = new Date("2026-12-08T02:30:00Z");
+const AT_1959 = new Date("2026-12-08T00:59:00Z");
+const AT_2001 = new Date("2026-12-08T01:01:00Z");
+const AT_1500 = new Date("2026-12-07T20:00:00Z");
+
+/** A clock that returns each instant in turn, then repeats the last one. */
+function clockSeq(...instants: Date[]): () => Date {
+  let i = 0;
+  return () => instants[Math.min(i++, instants.length - 1)];
+}
+
+describe("syncPortfolio after the trade-date rollover", () => {
+  let db: Database.Database;
+  let statementRowsBefore: unknown[];
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    runMigrations(db);
+    mockApi = { getAccountUpdates: vi.fn() };
+    // A statement-sourced holdings row and an FX row already dated the day.
+    const acct = ibkrId();
+    const secId = db
+      .prepare("INSERT INTO securities (symbol, security_type, ib_con_id) VALUES ('ZZA', 'Stock', 111)")
+      .run().lastInsertRowid as number;
+    db.prepare(
+      "INSERT INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?, ?, 7, 140, ?, ?)",
+    ).run(acct, secId, ROLL_DAY, `ibkr:pos:${secId}:${ROLL_DAY}`);
+    db.prepare("INSERT INTO fx_rates (currency, usd_per_unit, as_of, source) VALUES ('KRW', 0.001, ?, 'ibkr_ledger')").run(
+      ROLL_DAY,
+    );
+    statementRowsBefore = snapshotRows();
+  });
+
+  function ibkrId(): number {
+    return (db.prepare("SELECT id FROM accounts WHERE name = 'IBKR'").get() as { id: number }).id;
+  }
+  function count(sql: string, ...params: unknown[]): number {
+    return (db.prepare(sql).get(...params) as { c: number }).c;
+  }
+  function snapshotRows(): unknown[] {
+    return [
+      db.prepare("SELECT * FROM holdings ORDER BY id").all(),
+      db.prepare("SELECT * FROM fx_rates ORDER BY currency").all(),
+    ];
+  }
+  async function sync(clock: () => Date, asOfDate?: string) {
+    mockApi!.getAccountUpdates.mockReturnValue(mockObservable(makeAccountUpdate(TWO_POSITIONS, 1000, 100)));
+    const mod = await import("@/lib/tws/positions");
+    return mod.syncPortfolio(db, { ibkrAccountCode: "U1234567", clock, ...(asOfDate ? { asOfDate } : {}) });
+  }
+
+  it("at 21:30 writes no dated row, leaves the existing rows byte-identical and still updates metadata", async () => {
+    const result = await sync(() => AT_2130);
+
+    expect(result.skippedReason).toBe("after_trade_date_rollover");
+    expect(result.positionsSynced).toBe(0);
+    expect(result.pricesSaved).toBe(0);
+    expect(result.snapshotInserted).toBe(false);
+    expect(count("SELECT COUNT(*) AS c FROM holdings WHERE source_key LIKE 'tws-%'")).toBe(0);
+    expect(count("SELECT COUNT(*) AS c FROM prices WHERE date = ?", ROLL_DAY)).toBe(0);
+    expect(count("SELECT COUNT(*) AS c FROM monthly_snapshots WHERE month_end_date = ?", ROLL_DAY)).toBe(0);
+    expect(snapshotRows()).toEqual(statementRowsBefore);
+    expect(
+      db.prepare("SELECT symbol, ib_con_id FROM securities WHERE symbol IN ('ZZA','ZZB') ORDER BY symbol").all(),
+    ).toEqual([
+      { symbol: "ZZA", ib_con_id: 111 },
+      { symbol: "ZZB", ib_con_id: 222 },
+    ]);
+  });
+
+  it("at 15:00 writes holdings, prices and the account snapshot as before", async () => {
+    const result = await sync(() => AT_1500);
+
+    expect(result.skippedReason).toBeNull();
+    expect(result.positionsSynced).toBe(2);
+    expect(result.pricesSaved).toBe(2);
+    expect(result.snapshotInserted).toBe(true);
+    expect(count("SELECT COUNT(*) AS c FROM holdings WHERE as_of_date = ? AND source_key LIKE 'tws-%'", ROLL_DAY)).toBe(2);
+    expect(count("SELECT COUNT(*) AS c FROM prices WHERE date = ?", ROLL_DAY)).toBe(2);
+    expect(count("SELECT COUNT(*) AS c FROM monthly_snapshots WHERE month_end_date = ? AND source = 'tws'", ROLL_DAY)).toBe(1);
+  });
+
+  it("a request that starts at 19:59 and reaches its write at 20:01 writes nothing dated (Review Focus 5)", async () => {
+    const result = await sync(clockSeq(AT_1959, AT_2001));
+
+    expect(result.skippedReason).toBe("after_trade_date_rollover");
+    expect(result.positionsSynced).toBe(0);
+    expect(count("SELECT COUNT(*) AS c FROM holdings WHERE source_key LIKE 'tws-%'")).toBe(0);
+    expect(count("SELECT COUNT(*) AS c FROM prices")).toBe(0);
+    expect(count("SELECT COUNT(*) AS c FROM monthly_snapshots WHERE month_end_date = ?", ROLL_DAY)).toBe(0);
+    expect(snapshotRows()).toEqual(statementRowsBefore);
+  });
+
+  it("an explicit past asOfDate is never skipped by the rollover rule", async () => {
+    const result = await sync(() => AT_2130, "2026-12-04");
+    expect(result.skippedReason).toBeNull();
+    expect(count("SELECT COUNT(*) AS c FROM holdings WHERE as_of_date = '2026-12-04'")).toBe(2);
+  });
+});
+
+describe("saveStreamingSnapshot after the trade-date rollover", () => {
+  let db: Database.Database;
+  let secId: number;
+
+  beforeEach(async () => {
+    const { stopStreaming, getQuoteCache } = await import("@/lib/tws/streaming");
+    stopStreaming();
+    getQuoteCache().clear();
+    db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    runMigrations(db);
+    secId = db
+      .prepare("INSERT INTO securities (symbol, security_type) VALUES ('ZZA', 'Stock')")
+      .run().lastInsertRowid as number;
+    const acct = (db.prepare("SELECT id FROM accounts WHERE name = 'IBKR'").get() as { id: number }).id;
+    db.prepare(
+      "INSERT INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?, ?, 7, 140, ?, ?)",
+    ).run(acct, secId, ROLL_DAY, `ibkr:pos:${secId}:${ROLL_DAY}`);
+    db.prepare("INSERT INTO fx_rates (currency, usd_per_unit, as_of, source) VALUES ('KRW', 0.001, ?, 'ibkr_ledger')").run(
+      ROLL_DAY,
+    );
+    getQuoteCache().set(secId, {
+      securityId: secId,
+      symbol: "ZZA",
+      last: 25,
+      bid: null,
+      ask: null,
+      close: null,
+      change: null,
+      changePercent: null,
+      volume: null,
+      timestamp: Date.now(),
+    });
+  });
+
+  function rows(): unknown[] {
+    return [
+      db.prepare("SELECT * FROM holdings ORDER BY id").all(),
+      db.prepare("SELECT * FROM fx_rates ORDER BY currency").all(),
+      db.prepare("SELECT * FROM prices ORDER BY security_id, date").all(),
+    ];
+  }
+
+  it("at 21:30 stores no price and names the rollover", async () => {
+    const { saveStreamingSnapshot, snapshotToDb } = await import("@/lib/tws/streaming");
+    const before = rows();
+    expect(saveStreamingSnapshot(db, { clock: () => AT_2130 })).toEqual({
+      pricesSaved: 0,
+      skippedReason: "after_trade_date_rollover",
+    });
+    expect(snapshotToDb(db, { clock: () => AT_2130 })).toBe(0);
+    expect(rows()).toEqual(before);
+  });
+
+  it("at 15:00 stores the price dated the day", async () => {
+    const { saveStreamingSnapshot } = await import("@/lib/tws/streaming");
+    expect(saveStreamingSnapshot(db, { clock: () => AT_1500 })).toEqual({ pricesSaved: 1, skippedReason: null });
+    expect(db.prepare("SELECT date FROM prices WHERE security_id = ?").all(secId)).toEqual([{ date: ROLL_DAY }]);
+  });
+
+  it("re-checks right before the write: 19:59 at the start, 20:01 at the write stores nothing", async () => {
+    const { saveStreamingSnapshot } = await import("@/lib/tws/streaming");
+    const before = rows();
+    expect(saveStreamingSnapshot(db, { clock: clockSeq(AT_1959, AT_2001) })).toEqual({
+      pricesSaved: 0,
+      skippedReason: "after_trade_date_rollover",
+    });
+    expect(rows()).toEqual(before);
   });
 });

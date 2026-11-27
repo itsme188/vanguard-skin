@@ -71,6 +71,12 @@ async function main() {
     );
     return;
   }
+  if (res.skippedReason === "after_trade_date_rollover") {
+    console.log(
+      `\nAfter 20:00 Eastern on ${res.asOfDate} (after_trade_date_rollover): security metadata updated; no holdings, price, account snapshot or FX row written.`,
+    );
+    return;
+  }
   console.log(
     `\n✓ COMMITTED ${res.positionsWritten} positions + ${res.pricesWritten} prices + account snapshot (netLiq ${res.netLiq}) as of ${res.asOfDate}, source='tws'. Valuations recomputed.`,
   );

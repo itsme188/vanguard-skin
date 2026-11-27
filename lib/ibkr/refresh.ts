@@ -11,7 +11,7 @@ import type Database from "better-sqlite3";
 import { upsertSecurity } from "../mutations/securities";
 import { computeDailyValuations } from "../compute/daily-valuation";
 import { todayET } from "../calendar/date-utils";
-import { isMarketClosed } from "../calendar/market-holidays";
+import { liveWriteSkipReason, type LiveWriteSkipReason } from "../calendar/live-write-gate";
 import { upsertFxRate } from "../mutations/fx-rates";
 import { countStatementGradeRowsOnDate } from "../mutations/closed-equity";
 import { bumpTaxGenerationIfPresent, bumpIfPricesAffectSyntheticCloses } from "../compute/tax-convention";
@@ -61,12 +61,14 @@ export interface IbkrWriteResult {
   netLiq: number | null;
   cash: number | null;
   /**
+   * Why no holdings, price, account snapshot or ledger FX-rate row was
+   * written (security metadata still updated), by the live-write gate
+   * (lib/calendar/live-write-gate.ts, same rule as lib/tws/positions.ts):
    * "market_closed" when the as-of day (Eastern) is a weekend or full NYSE
-   * holiday: security metadata updated, but no holdings, price, account
-   * snapshot or ledger FX-rate row was written (DECISIONS
-   * 2026-10-26 item 1, same rule as lib/tws/positions.ts). Null otherwise.
+   * holiday (DECISIONS 2026-10-26 item 1); "after_trade_date_rollover" from
+   * 20:00 Eastern on a trading day (plan 2026-11-27 D6/D7). Null otherwise.
    */
-  skippedReason: "market_closed" | null;
+  skippedReason: LiveWriteSkipReason | null;
 }
 
 /**
@@ -114,9 +116,11 @@ export async function fetchIbkrPortfolio(
 export function writeIbkrHoldings(
   db: Database.Database,
   snapshot: IbkrPortfolioSnapshot,
-  opts: { asOfDate?: string; dbAccountName?: string } = {},
+  opts: { asOfDate?: string; dbAccountName?: string; clock?: () => Date } = {},
 ): IbkrWriteResult {
-  const today = opts.asOfDate ?? todayET();
+  const clock = opts.clock ?? (() => new Date());
+  const startedAt = clock();
+  const today = opts.asOfDate ?? todayET(startedAt);
   const acctRow = db
     .prepare("SELECT id FROM accounts WHERE name = ?")
     .get(opts.dbAccountName ?? DB_ACCOUNT_NAME) as { id: number } | undefined;
@@ -125,13 +129,14 @@ export function writeIbkrHoldings(
   }
   const accountId = acctRow.id;
 
-  // Closed-market guard (DECISIONS 2026-10-26 item 1), the same rule as the
-  // TWS sync (lib/tws/positions.ts) and the quote path below. Every caller of
-  // this writer inherits it: the disconnected timer, the manual
-  // POST /api/tws/auto-refresh fallback and scripts/ibkr-refresh-holdings.ts.
-  // On a weekend or full holiday no holdings, price or live-snapshot row is
+  // Live-write gate (DECISIONS 2026-10-26 item 1; plan 2026-11-27 D6/D7), the
+  // same rule as the TWS sync (lib/tws/positions.ts) and the quote path
+  // below. Every caller of this writer inherits it: the disconnected timer,
+  // the manual POST /api/tws/auto-refresh fallback and
+  // scripts/ibkr-refresh-holdings.ts. On a weekend or full holiday, or from
+  // 20:00 Eastern on a trading day, no holdings, price or live-snapshot row is
   // dated that day; security metadata still updates.
-  const marketClosed = isMarketClosed(today);
+  let skippedReason: LiveWriteSkipReason | null = liveWriteSkipReason(today, startedAt);
 
   const upsertHolding = db.prepare(
     `INSERT OR REPLACE INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?,?,?,?,?,?)`,
@@ -145,6 +150,10 @@ export function writeIbkrHoldings(
 
   let positionsWritten = 0;
   let pricesWritten = 0;
+
+  // Second check, right before the write transaction (D7).
+  skippedReason ??= liveWriteSkipReason(today, clock());
+  const skipDated = skippedReason !== null;
 
   db.transaction(() => {
     // Pre-state read (spec 2026-08-31 §4, T3; narrowed by spec 2026-10-02
@@ -170,9 +179,9 @@ export function writeIbkrHoldings(
         currency: m.currency,
       });
       if (m.conid != null) updateConId.run(m.conid, securityId);
-      // Metadata only on a closed day (see above). The ledger FX rate is a
-      // dated measurement too, so it waits for the next trading day.
-      if (marketClosed) continue;
+      // Metadata only when the gate holds dated rows back (see above). The
+      // ledger FX rate is a dated measurement too, so it waits as well.
+      if (skipDated) continue;
       upsertHolding.run(accountId, securityId, m.quantity, m.costBasis, today, `tws-${accountId}-${securityId}-${today}`);
       positionsWritten++;
       if (m.mktPrice != null && m.mktPrice > 0) {
@@ -206,9 +215,13 @@ export function writeIbkrHoldings(
     bumpIfPricesAffectSyntheticCloses(db, pricePairs);
   })();
 
-  if (marketClosed) {
+  if (skippedReason === "market_closed") {
     console.log(
       `[ibkr] Market closed on ${today}: security metadata updated; no holdings, price or account snapshot row written`,
+    );
+  } else if (skippedReason === "after_trade_date_rollover") {
+    console.log(
+      `[ibkr] After 20:00 Eastern on ${today}: security metadata updated; no holdings, price or account snapshot row written (after_trade_date_rollover)`,
     );
   } else if (snapshot.netLiq != null) {
     db.prepare(
@@ -233,7 +246,7 @@ export function writeIbkrHoldings(
     pricesWritten,
     netLiq: snapshot.netLiq,
     cash: snapshot.cash,
-    skippedReason: marketClosed ? "market_closed" : null,
+    skippedReason,
   };
 }
 
@@ -348,6 +361,12 @@ export interface QuoteRefreshResult {
   conidsRequested: number;
   securitiesUpdated: number;
   pricesWritten: number;
+  /**
+   * Why no `prices` row was written, by the live-write gate
+   * (lib/calendar/live-write-gate.ts); the `security_quotes` cache still
+   * updates. Null when prices could be written.
+   */
+  skippedReason: LiveWriteSkipReason | null;
 }
 
 /**
@@ -362,9 +381,18 @@ export async function fetchAndStoreQuotes(
   db: Database.Database,
   cfg: IbkrOAuthConfig,
   lst: string,
-  opts: { asOfDate?: string; fetchSnapshot?: SnapshotFetcher; fetchYields?: YieldFetcher } = {},
+  opts: {
+    asOfDate?: string;
+    fetchSnapshot?: SnapshotFetcher;
+    fetchYields?: YieldFetcher;
+    /** Wall clock for the live-write gate (start and before the write). Injectable for tests. */
+    clock?: () => Date;
+  } = {},
 ): Promise<QuoteRefreshResult> {
-  const asOf = opts.asOfDate ?? todayET();
+  const clock = opts.clock ?? (() => new Date());
+  const startedAt = clock();
+  const asOf = opts.asOfDate ?? todayET(startedAt);
+  let skippedReason: LiveWriteSkipReason | null = liveWriteSkipReason(asOf, startedAt);
   const fetchSnapshot: SnapshotFetcher =
     opts.fetchSnapshot ?? ((c, l, conids) => getMarketDataSnapshot(c, l, conids));
   const fetchYields: YieldFetcher = opts.fetchYields ?? fetchFinnhubDividendYields;
@@ -391,7 +419,7 @@ export async function fetchAndStoreQuotes(
     console.error("[ibkr-refresh] Option-underlying selection failed:", err instanceof Error ? err.message : err);
   }
   if (candidates.length === 0) {
-    return { conidsRequested: 0, securitiesUpdated: 0, pricesWritten: 0 };
+    return { conidsRequested: 0, securitiesUpdated: 0, pricesWritten: 0, skippedReason };
   }
 
   const candidateByConid = new Map(candidates.map((c) => [c.conid, c]));
@@ -430,13 +458,16 @@ export async function fetchAndStoreQuotes(
     `INSERT OR REPLACE INTO prices (security_id, date, close_price, source) VALUES (?,?,?,'tws')`,
   );
 
-  // Trading-day guard, mirroring fetchSnapshotPrices: every consumer treats
+  // Live-write gate, mirroring fetchSnapshotPrices: every consumer treats
   // the latest `prices` row per date as that date's close, so a weekend or
   // holiday date must never get a row (a stale last price stamped on a
   // non-trading day made the Today view's move pairing read 0.00% across the
-  // board). The IV/HV/52wk quote cache below is dated metadata, not a close —
-  // it still updates on any day.
-  const isTradingDay = !isMarketClosed(asOf);
+  // board), and neither may today from 20:00 Eastern, when overnight fills
+  // belong to the next trade date (plan 2026-11-27 D6). Checked at the start
+  // and again here, right before the write transaction (D7). The IV/HV/52wk
+  // quote cache below is dated metadata, not a close — it still updates.
+  skippedReason ??= liveWriteSkipReason(asOf, clock());
+  const writePrices = skippedReason === null;
 
   let securitiesUpdated = 0;
   let pricesWritten = 0;
@@ -464,7 +495,7 @@ export async function fetchAndStoreQuotes(
         });
         securitiesUpdated++;
       }
-      if (isTradingDay && q.last != null && q.last > 0) {
+      if (writePrices && q.last != null && q.last > 0) {
         upsertPrice.run(securityId, asOf, q.last);
         pricesWritten++;
         pricePairs.push({ securityId, date: asOf });
@@ -475,5 +506,5 @@ export async function fetchAndStoreQuotes(
     bumpIfPricesAffectSyntheticCloses(db, pricePairs);
   })();
 
-  return { conidsRequested: conids.length, securitiesUpdated, pricesWritten };
+  return { conidsRequested: conids.length, securitiesUpdated, pricesWritten, skippedReason };
 }

@@ -435,6 +435,86 @@ describe("fetchSnapshotPrices", () => {
     expect(count.c).toBe(0);
     expect(mockApi.getMarketDataSnapshot).not.toHaveBeenCalled();
   });
+
+  // ── After the 20:00 Eastern trade-date rollover (plan 2026-11-27, D6/D7) ──
+  // Mon 2026-12-07 is a trading day. No asOfDate: the date comes from the clock.
+  describe("after the trade-date rollover", () => {
+    const ROLL_DAY = "2026-12-07";
+    const AT_2130 = new Date("2026-12-08T02:30:00Z");
+    const AT_1959 = new Date("2026-12-08T00:59:00Z");
+    const AT_2001 = new Date("2026-12-08T01:01:00Z");
+    const AT_1500 = new Date("2026-12-07T20:00:00Z");
+    function clockSeq(...instants: Date[]): () => Date {
+      let i = 0;
+      return () => instants[Math.min(i++, instants.length - 1)];
+    }
+
+    let secId: number;
+    let before: unknown[];
+    let mockApi: { setMarketDataType: ReturnType<typeof vi.fn>; getMarketDataSnapshot: ReturnType<typeof vi.fn> };
+    beforeEach(() => {
+      secId = seedSecurity(db, "ZZQ", { conId: 9101 });
+      const accountId = ensureAccount(db);
+      db.prepare(
+        "INSERT INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?, ?, 7, 140, ?, ?)",
+      ).run(accountId, secId, ROLL_DAY, `ibkr:pos:${secId}:${ROLL_DAY}`);
+      db.prepare("INSERT INTO fx_rates (currency, usd_per_unit, as_of, source) VALUES ('KRW', 0.001, ?, 'ibkr_ledger')").run(
+        ROLL_DAY,
+      );
+      before = [
+        db.prepare("SELECT * FROM holdings ORDER BY id").all(),
+        db.prepare("SELECT * FROM fx_rates ORDER BY currency").all(),
+      ];
+      mockApi = {
+        setMarketDataType: vi.fn(),
+        getMarketDataSnapshot: vi.fn().mockResolvedValue(mockMarketData([{ type: IBApiTickType.CLOSE, value: 30.5 }])),
+      };
+      mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
+    });
+    function after(): unknown[] {
+      return [
+        db.prepare("SELECT * FROM holdings ORDER BY id").all(),
+        db.prepare("SELECT * FROM fx_rates ORDER BY currency").all(),
+      ];
+    }
+    function priceCount(): number {
+      return (db.prepare("SELECT COUNT(*) AS c FROM prices WHERE date = ?").get(ROLL_DAY) as { c: number }).c;
+    }
+
+    it("at 21:30 writes nothing dated and sends no request", async () => {
+      const results = await fetchSnapshotPrices(db, { securityIds: [secId], nowEt: "21:30", clock: () => AT_2130 });
+      expect(results).toEqual([]);
+      expect(priceCount()).toBe(0);
+      expect(after()).toEqual(before);
+      expect(mockApi.getMarketDataSnapshot).not.toHaveBeenCalled();
+    });
+
+    it("at 15:00 writes the price dated the day", async () => {
+      await fetchSnapshotPrices(db, { securityIds: [secId], nowEt: "15:00", clock: () => AT_1500 });
+      expect(db.prepare("SELECT date, close_price FROM prices WHERE security_id = ?").all(secId)).toEqual([
+        { date: ROLL_DAY, close_price: 30.5 },
+      ]);
+    });
+
+    it("re-checks right before the write: 19:59 at the start, 20:01 at the write stores nothing", async () => {
+      const results = await fetchSnapshotPrices(db, {
+        securityIds: [secId],
+        nowEt: "19:59",
+        clock: clockSeq(AT_1959, AT_2001),
+      });
+      expect(mockApi.getMarketDataSnapshot).toHaveBeenCalledTimes(1);
+      expect(results).toHaveLength(1);
+      expect((db.prepare("SELECT COUNT(*) AS c FROM prices").get() as { c: number }).c).toBe(0);
+      expect(after()).toEqual(before);
+      // The market-data type is still put back to real time.
+      expect(mockApi.setMarketDataType.mock.calls).toEqual([[MarketDataType.DELAYED_FROZEN], [MarketDataType.REALTIME]]);
+    });
+
+    it("an explicit past asOfDate is never skipped by the rollover rule", async () => {
+      await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: "2026-12-04", nowEt: "21:30", clock: () => AT_2130 });
+      expect(db.prepare("SELECT date FROM prices WHERE security_id = ?").all(secId)).toEqual([{ date: "2026-12-04" }]);
+    });
+  });
 });
 
 describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardening, spec §4)", () => {

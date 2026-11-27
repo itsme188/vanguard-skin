@@ -5,7 +5,7 @@ import type { Position } from "@stoqey/ib/dist/api-next";
 import type { AccountUpdate } from "@stoqey/ib/dist/api-next/account/account-update";
 import { getIbApi } from "./client";
 import { todayET } from "../calendar/date-utils";
-import { isMarketClosed } from "../calendar/market-holidays";
+import { liveWriteSkipReason, type LiveWriteSkipReason } from "../calendar/live-write-gate";
 import { upsertSecurity } from "../mutations/securities";
 import { removeStaleSameDayTwsHoldings } from "../mutations/same-day-tws-holdings";
 import { countStatementGradeRowsOnDate } from "../mutations/closed-equity";
@@ -203,8 +203,10 @@ export async function syncPortfolio(
     onProgress?: (progress: PositionSyncProgress) => void;
     /** IBKR account code to filter positions. Defaults to personal account. */
     ibkrAccountCode?: string;
-    /** ET market date to stamp + guard on. Defaults to todayET(); injectable for tests. */
+    /** ET market date to stamp + guard on. Defaults to todayET(clock()); injectable for tests. */
     asOfDate?: string;
+    /** Wall clock for the live-write gate (start and before the write). Injectable for tests. */
+    clock?: () => Date;
   },
 ): Promise<PositionSyncResult> {
   const api = getIbApi();
@@ -225,16 +227,20 @@ export async function syncPortfolio(
   // Eastern market day, the same stamp lib/tws/snapshot.ts uses. A UTC slice
   // dated an evening sync (after 20:00 Eastern) tomorrow: holdings, prices and
   // the account snapshot all landed on a day that had not started.
-  const today = options?.asOfDate ?? todayET();
+  const clock = options?.clock ?? (() => new Date());
+  const startedAt = clock();
+  const today = options?.asOfDate ?? todayET(startedAt);
 
-  // Closed-market guard (DECISIONS 2026-10-26 item 1), the same rule as the
-  // snapshot-price step (lib/tws/snapshot.ts) and the IBKR Web API quote
-  // path (lib/ibkr/refresh.ts): on a weekend or full-closure holiday no
-  // holdings, price or live-snapshot row is dated today. A closed-day
-  // marketPrice / NetLiquidation is a frozen tick, not a close, and a
-  // closed-day holdings row would become the "latest live snapshot".
-  // Security metadata (upsertSecurity, ib_con_id) still updates.
-  const marketClosed = isMarketClosed(today);
+  // Live-write gate (DECISIONS 2026-10-26 item 1; plan 2026-11-27 D6/D7), the
+  // same rule as the snapshot-price step (lib/tws/snapshot.ts) and the IBKR
+  // Web API writers (lib/ibkr/refresh.ts): on a weekend or full-closure
+  // holiday, or from 20:00 Eastern on a trading day (new fills then belong to
+  // the next trade date), no holdings, price or live-snapshot row is dated
+  // today. A closed-day marketPrice / NetLiquidation is a frozen tick, not a
+  // close, and a closed-day holdings row would become the "latest live
+  // snapshot". Security metadata (upsertSecurity, ib_con_id) still updates.
+  // Checked here and again right before the write transaction below.
+  let skippedReason: LiveWriteSkipReason | null = liveWriteSkipReason(today, startedAt);
 
   const accountCode = options?.ibkrAccountCode ?? IBKR_PERSONAL_ACCOUNT;
 
@@ -282,6 +288,11 @@ export async function syncPortfolio(
   // because the upsert never deletes and zero-quantity positions are skipped).
   const syncedSecurityIds: number[] = [];
   let staleRowsRemoved = 0;
+
+  // Second check, right before the write (D7): the TWS fetch above can take
+  // seconds, and a request that started at 19:59 must not write at 20:01.
+  skippedReason ??= liveWriteSkipReason(today, clock());
+  const skipDated = skippedReason !== null;
 
   db.transaction(() => {
     // Pre-state read (spec 2026-08-31 §4, T3; narrowed by spec 2026-10-02
@@ -348,7 +359,7 @@ export async function syncPortfolio(
         if (changes.changes > 0) securitiesUpdated++;
       }
 
-      if (marketClosed) continue; // metadata only on a closed day (see above)
+      if (skipDated) continue; // metadata only when the gate says so (see above)
 
       // Upsert holding
       const costBasis = pos.avgCost != null ? pos.pos * pos.avgCost : null;
@@ -382,9 +393,10 @@ export async function syncPortfolio(
     }
 
     // Clear ghost rows from earlier syncs today (shrink-guarded inside).
-    // Skipped on a closed day: this sync wrote no row for today, so an empty
-    // syncedSecurityIds must not be read as "every position closed".
-    const cleanup = marketClosed
+    // Skipped when the gate held the dated rows back: this sync wrote no row
+    // for today, so an empty syncedSecurityIds must not be read as "every
+    // position closed".
+    const cleanup = skipDated
       ? { deleted: 0, skipped: false }
       : removeStaleSameDayTwsHoldings(db, {
           accountId,
@@ -432,9 +444,13 @@ export async function syncPortfolio(
   const { netLiquidation, cashBalance } = accountData;
   let snapshotInserted = false;
 
-  if (marketClosed) {
+  if (skippedReason === "market_closed") {
     console.log(
       `[syncPortfolio] Market closed on ${today}: security metadata updated; no holdings, price or account snapshot row written`,
+    );
+  } else if (skippedReason === "after_trade_date_rollover") {
+    console.log(
+      `[syncPortfolio] After 20:00 Eastern on ${today}: security metadata updated; no holdings, price or account snapshot row written (after_trade_date_rollover)`,
     );
   } else if (netLiquidation != null) {
     onProgress?.({ phase: "account_summary", message: "Saving account summary..." });
@@ -484,6 +500,6 @@ export async function syncPortfolio(
     snapshotInserted,
     valuationsRecomputed,
     staleRowsRemoved,
-    skippedReason: marketClosed ? "market_closed" : null,
+    skippedReason,
   };
 }

@@ -4,7 +4,7 @@ import { getIbApi } from "./client";
 import { setMarketDataTypeCounted } from "./market-data-type";
 import { mapSecurityType } from "./security-type-map";
 import { todayET, nowET } from "@/lib/calendar/date-utils";
-import { isMarketClosed } from "@/lib/calendar/market-holidays";
+import { liveWriteSkipReason } from "@/lib/calendar/live-write-gate";
 import { bumpIfPricesAffectSyntheticCloses } from "@/lib/compute/tax-convention";
 import type { PriceFetchProgress, SnapshotPriceResult } from "./types";
 import { getLiveHeldOptionUnderlyings } from "./option-underlyings";
@@ -82,6 +82,8 @@ export async function fetchSnapshotPrices(
     asOfDate?: string;
     /** ET wall-clock HH:MM used to pick tick priority. Defaults to nowET(); injectable for tests. */
     nowEt?: string;
+    /** Wall clock for the live-write gate (start and before the write). Injectable for tests. */
+    clock?: () => Date;
   },
 ): Promise<SnapshotPriceResult[]> {
   const api = getIbApi();
@@ -93,12 +95,17 @@ export async function fetchSnapshotPrices(
   // 2026-05-29 "Significant Moves" bug: a late-ET sync stamped a (Wednesday-
   // frozen) snapshot under the wrong day via `new Date().toISOString()` in UTC,
   // and weekend syncs wrote phantom non-trading-day rows (e.g. Sunday 5/31).
-  const today = options?.asOfDate ?? todayET();
+  const clock = options?.clock ?? (() => new Date());
+  const startedAt = clock();
+  const today = options?.asOfDate ?? todayET(startedAt);
 
   // Never write prices on a market-closed day. The daily-close series these
   // rows feed (anomaly engine + valuations) must contain ONLY real trading-day
   // closes — a weekend/holiday snapshot is a stale frozen tick, not a close.
-  if (isMarketClosed(today)) {
+  // From 20:00 Eastern on a trading day the same holds (plan 2026-11-27 D6):
+  // overnight trading has begun and its fills belong to the next trade date.
+  // The gate is checked again right before the write transaction below (D7).
+  if (liveWriteSkipReason(today, startedAt) !== null) {
     return [];
   }
 
@@ -290,7 +297,14 @@ export async function fetchSnapshotPrices(
   // Persist every accumulated write + the synthetic-close bump in one
   // synchronous transaction (spec §4) — all fetches have already settled by
   // this point, so this is a pure DB tail with no further awaiting.
-  if (pendingWrites.length > 0) {
+  // Second gate check (D7): the batches above take up to ~2 minutes, and a
+  // run that started at 19:59 must not store prices dated today at 20:01.
+  const lateSkip = pendingWrites.length > 0 ? liveWriteSkipReason(today, clock()) : null;
+  if (lateSkip !== null) {
+    console.log(
+      `[fetchSnapshotPrices] ${lateSkip} reached before the write: ${pendingWrites.length} price(s) for ${today} not stored`,
+    );
+  } else if (pendingWrites.length > 0) {
     db.transaction(() => {
       for (const w of pendingWrites) upsertPrice.run(w.securityId, w.date, w.price);
       bumpIfPricesAffectSyntheticCloses(

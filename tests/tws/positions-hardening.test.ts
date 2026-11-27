@@ -158,12 +158,14 @@ describe("syncPortfolio — tombstone-supersession + price bumps (reconciler-har
     },
   );
 
-  // The broader UTC sweep: at 21:30 Eastern the UTC day has already rolled.
-  // An evening sync belongs to the Eastern market day, the same stamp
-  // lib/tws/snapshot.ts uses, never the UTC day that has not started.
-  it("an evening sync (21:30 Eastern) stamps holdings, prices and the account snapshot with the Eastern day", async () => {
+  // The broader UTC sweep: at 19:30 Eastern in winter (EST) the UTC day has
+  // already rolled. An evening sync belongs to the Eastern market day, the
+  // same stamp lib/tws/snapshot.ts uses, never the UTC day that has not
+  // started. (From 20:00 Eastern nothing dated is written at all, plan
+  // 2026-11-27 D6; tests/tws/closed-market-day-writers.test.ts pins that.)
+  it("an evening sync (19:30 Eastern, UTC already tomorrow) stamps holdings, prices and the account snapshot with the Eastern day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-03-10T01:30:00Z"));
+    vi.setSystemTime(new Date("2026-12-08T00:30:00Z"));
     try {
       const acctId = ibkrAccountId();
       mockApi!.getAccountUpdates.mockReturnValue(
@@ -179,13 +181,13 @@ describe("syncPortfolio — tombstone-supersession + price bumps (reconciler-har
       const holdingDays = db
         .prepare("SELECT DISTINCT as_of_date AS d FROM holdings WHERE account_id = ? AND quantity != 0")
         .all(acctId) as Array<{ d: string }>;
-      expect(holdingDays).toEqual([{ d: "2026-03-09" }]);
+      expect(holdingDays).toEqual([{ d: "2026-12-07" }]);
       const priceDays = db.prepare("SELECT DISTINCT date AS d FROM prices").all() as Array<{ d: string }>;
-      expect(priceDays).toEqual([{ d: "2026-03-09" }]);
+      expect(priceDays).toEqual([{ d: "2026-12-07" }]);
       const snapshotDays = db
         .prepare("SELECT DISTINCT month_end_date AS d FROM monthly_snapshots WHERE account_id = ?")
         .all(acctId) as Array<{ d: string }>;
-      expect(snapshotDays).toEqual([{ d: "2026-03-09" }]);
+      expect(snapshotDays).toEqual([{ d: "2026-12-07" }]);
     } finally {
       vi.useRealTimers();
     }

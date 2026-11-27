@@ -4,10 +4,12 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import apiFetch from "@/lib/http/apiFetch";
 import { readMutationResult, networkFailureMessage } from "@/lib/ui/mutation-result";
 import type { LiveQuote } from "@/lib/tws/streaming";
+import type { LiveWriteSkipReason } from "@/lib/calendar/live-write-gate";
+import { isLiveWriteSkipReason } from "@/lib/ui/live-write-skip-message";
 
 /** What the streaming Save did: prices written, or why none were. */
 export type StreamingSaveResult =
-  | { ok: true; pricesSaved: number; skippedReason: "market_closed" | null }
+  | { ok: true; pricesSaved: number; skippedReason: LiveWriteSkipReason | null }
   | { ok: false; message: string };
 
 interface StreamingState {
@@ -134,7 +136,7 @@ export function useStreamingQuotes(enabled: boolean = false): StreamingState & {
     return {
       ok: true,
       pricesSaved: typeof r.data.pricesSaved === "number" ? r.data.pricesSaved : 0,
-      skippedReason: r.data.skippedReason === "market_closed" ? "market_closed" : null,
+      skippedReason: isLiveWriteSkipReason(r.data.skippedReason) ? r.data.skippedReason : null,
     };
   }, []);
 

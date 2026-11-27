@@ -320,3 +320,87 @@ describe("fetchAndStoreQuotes — synthetic-close price bump (reconciler-hardeni
     expect(getTaxInputGeneration(db)).toBe(before);
   });
 });
+
+// ── After the 20:00 Eastern trade-date rollover (plan 2026-11-27, D6/D7) ──
+// Mon 2026-12-07 is a trading day; 21:30 EST is after the rollover. The quote
+// cache (security_quotes) is dated metadata, not a close: it still updates.
+describe("fetchAndStoreQuotes after the trade-date rollover", () => {
+  const ROLL_DAY = "2026-12-07";
+  const AT_2130 = new Date("2026-12-08T02:30:00Z");
+  const AT_1959 = new Date("2026-12-08T00:59:00Z");
+  const AT_2001 = new Date("2026-12-08T01:01:00Z");
+  const AT_1500 = new Date("2026-12-07T20:00:00Z");
+  function clockSeq(...instants: Date[]): () => Date {
+    let i = 0;
+    return () => instants[Math.min(i++, instants.length - 1)];
+  }
+  const stub = async (): Promise<ParsedQuote[]> => [
+    { conid: 265598, last: 30.5, bid: null, ask: null, ivUnderlying: 0.24, hv30d: 0.23, week52High: 40, week52Low: 20 },
+  ];
+
+  let sec: number;
+  let before: unknown[];
+  beforeEach(() => {
+    const acct = getIbkrAccount();
+    sec = seedSecurity("ZZQ", 265598);
+    db.prepare(
+      "INSERT INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?, ?, 7, 140, ?, ?)",
+    ).run(acct, sec, ROLL_DAY, `ibkr:pos:${sec}:${ROLL_DAY}`);
+    db.prepare("INSERT INTO fx_rates (currency, usd_per_unit, as_of, source) VALUES ('KRW', 0.001, ?, 'ibkr_ledger')").run(
+      ROLL_DAY,
+    );
+    before = rows();
+  });
+  function rows(): unknown[] {
+    return [
+      db.prepare("SELECT * FROM holdings ORDER BY id").all(),
+      db.prepare("SELECT * FROM fx_rates ORDER BY currency").all(),
+    ];
+  }
+  function priceCount(): number {
+    return (db.prepare("SELECT COUNT(*) AS c FROM prices WHERE date = ?").get(ROLL_DAY) as { c: number }).c;
+  }
+
+  it("at 21:30 writes no price but still caches the quote and names the rollover", async () => {
+    const res = await fetchAndStoreQuotes(db, CFG, "lst", { fetchSnapshot: stub, fetchYields: async () => ({}), clock: () => AT_2130 });
+
+    expect(res.skippedReason).toBe("after_trade_date_rollover");
+    expect(res.pricesWritten).toBe(0);
+    expect(priceCount()).toBe(0);
+    expect(rows()).toEqual(before);
+    expect(res.securitiesUpdated).toBe(1);
+    expect(getSecurityQuote(db, sec)!.week52_high).toBe(40);
+  });
+
+  it("at 15:00 writes the price as before", async () => {
+    const res = await fetchAndStoreQuotes(db, CFG, "lst", { fetchSnapshot: stub, fetchYields: async () => ({}), clock: () => AT_1500 });
+
+    expect(res.skippedReason).toBeNull();
+    expect(res.pricesWritten).toBe(1);
+    expect(priceCount()).toBe(1);
+  });
+
+  it("re-checks right before the write: 19:59 at the start, 20:01 at the write stores no price", async () => {
+    const res = await fetchAndStoreQuotes(db, CFG, "lst", {
+      fetchSnapshot: stub,
+      fetchYields: async () => ({}),
+      clock: clockSeq(AT_1959, AT_2001),
+    });
+
+    expect(res.skippedReason).toBe("after_trade_date_rollover");
+    expect(res.pricesWritten).toBe(0);
+    expect(priceCount()).toBe(0);
+    expect(res.securitiesUpdated).toBe(1);
+  });
+
+  it("keeps the market_closed reason on a closed day", async () => {
+    const res = await fetchAndStoreQuotes(db, CFG, "lst", {
+      asOfDate: "2026-12-05",
+      fetchSnapshot: stub,
+      fetchYields: async () => ({}),
+      clock: () => AT_2130,
+    });
+    expect(res.skippedReason).toBe("market_closed");
+    expect(res.pricesWritten).toBe(0);
+  });
+});

@@ -320,10 +320,12 @@ describe("snapshotToDb — synthetic-close price bump (reconciler-hardening, spe
     });
   }
 
-  // The broader UTC sweep: at 21:30 Eastern the UTC day has already rolled.
-  it("an evening flush (21:30 Eastern) dates the price row with the Eastern day", () => {
+  // The broader UTC sweep: at 19:30 Eastern in winter (EST) the UTC day has
+  // already rolled. (From 20:00 Eastern nothing dated is written at all,
+  // plan 2026-11-27 D6; tests/tws/closed-market-day-writers.test.ts pins it.)
+  it("an evening flush (19:30 Eastern, UTC already tomorrow) dates the price row with the Eastern day", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-03-10T01:30:00Z"));
+    vi.setSystemTime(new Date("2026-12-08T00:30:00Z"));
     try {
       const acctId = seedAccount(db, "T");
       const secId = seedSecurity(db, "ZZA", { conId: 9 });
@@ -332,7 +334,7 @@ describe("snapshotToDb — synthetic-close price bump (reconciler-hardening, spe
 
       expect(snapshotToDb(db)).toBe(1);
       const rows = db.prepare("SELECT date FROM prices WHERE security_id = ?").all(secId) as Array<{ date: string }>;
-      expect(rows).toEqual([{ date: "2026-03-09" }]);
+      expect(rows).toEqual([{ date: "2026-12-07" }]);
     } finally {
       vi.useRealTimers();
     }

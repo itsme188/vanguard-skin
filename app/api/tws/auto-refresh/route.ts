@@ -4,6 +4,7 @@ import { getIbApi } from "@/lib/tws/client";
 import { runAutoRefresh, type RefreshLevel } from "@/lib/tws/auto-refresh";
 import { loadIbkrConfig, ibkrOAuthDir } from "@/lib/ibkr/config";
 import { refreshIbkrHoldingsFromWebApi } from "@/lib/ibkr/refresh";
+import { liveWriteSkipMessage } from "@/lib/ui/live-write-skip-message";
 
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => ({}));
@@ -33,8 +34,8 @@ export async function POST(request: NextRequest) {
           success: true,
           via: "ibkr-webapi",
           message: res
-            ? res.skippedReason === "market_closed"
-              ? `IBKR Web API refresh: market closed on ${res.asOfDate}; positions read, nothing dated that day stored`
+            ? res.skippedReason
+              ? liveWriteSkipMessage(res.skippedReason, "webapi", res.asOfDate)
               : `IBKR Web API refresh: ${res.positionsWritten} positions as of ${res.asOfDate}`
             : "IBKR Web API refresh skipped — a sync is already in progress",
           result: res,

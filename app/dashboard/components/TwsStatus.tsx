@@ -7,6 +7,7 @@ import type { TwsStatus as TwsStatusType } from "@/lib/tws/types";
 import type { SyncState } from "@/lib/tws/sync-state";
 import { useStreamingQuotes } from "@/lib/hooks/useStreamingQuotes";
 import { useAutoRefresh } from "@/lib/hooks/useAutoRefresh";
+import { isLiveWriteSkipReason, liveWriteSkipMessage } from "@/lib/ui/live-write-skip-message";
 import { Money } from "@/lib/privacy/components";
 import apiFetch from "@/lib/http/apiFetch";
 
@@ -424,10 +425,9 @@ function TwsPanel({
 
             if (parsed.complete) {
               const d = parsed.data;
-              const parts =
-                d.skippedReason === "market_closed"
-                  ? ["Market closed today: positions read, nothing dated today stored"]
-                  : [`Synced ${d.positionsSynced} positions`];
+              const parts = isLiveWriteSkipReason(d.skippedReason)
+                ? [liveWriteSkipMessage(d.skippedReason, "sync", "")]
+                : [`Synced ${d.positionsSynced} positions`];
               if (d.pricesSaved > 0) {
                 parts.push(`${d.pricesSaved} prices`);
               }
@@ -683,8 +683,8 @@ function TwsPanel({
                       const saved = await streaming.saveSnapshot();
                       if (!saved.ok) {
                         setResult(`Error: ${saved.message}`);
-                      } else if (saved.skippedReason === "market_closed") {
-                        setResult("Market closed today: nothing dated today stored");
+                      } else if (saved.skippedReason) {
+                        setResult(liveWriteSkipMessage(saved.skippedReason, "save", ""));
                       } else if (saved.pricesSaved === 0) {
                         setResult("No streaming prices to save yet");
                       } else {

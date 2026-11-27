@@ -1,3 +1,5 @@
+import type { LiveWriteSkipReason } from "@/lib/calendar/live-write-gate";
+
 export type TwsConnectionState =
   | "disconnected"
   | "connecting"
@@ -95,9 +97,12 @@ export interface PositionSyncResult {
   /** Same-day tws ghost rows removed (positions closed between intraday syncs). */
   staleRowsRemoved: number;
   /**
-   * "market_closed" when today (Eastern) is a weekend or full NYSE holiday:
-   * security metadata updated, but no holdings, price or account snapshot row
-   * was written (DECISIONS 2026-10-26 item 1). Null on a trading day.
+   * Why no holdings, price or account snapshot row was written (security
+   * metadata still updated): "market_closed" when today (Eastern) is a
+   * weekend or full NYSE holiday (DECISIONS 2026-10-26 item 1);
+   * "after_trade_date_rollover" from 20:00 Eastern on a trading day, when new
+   * fills belong to the next trade date (plan 2026-11-27 D6/D7). Null when
+   * the rows were written. See lib/calendar/live-write-gate.ts.
    */
-  skippedReason: "market_closed" | null;
+  skippedReason: LiveWriteSkipReason | null;
 }

@@ -97,6 +97,12 @@ export async function runAutoRefresh(
           // ruling). The reconciler below still compares against the last
           // trading day's live snapshot, so it finds nothing new to close.
           console.log("[auto-refresh] Positions read; market closed, no dated rows written (market_closed)");
+        } else if (result.skippedReason === "after_trade_date_rollover") {
+          // After 20:00 Eastern on a trading day (plan 2026-11-27 D6): new
+          // fills belong to the next trade date, so nothing is dated today.
+          console.log(
+            "[auto-refresh] Positions read; after 20:00 Eastern, no dated rows written (after_trade_date_rollover)",
+          );
         } else {
           console.log(
             `[auto-refresh] Positions synced: ${result.positionsSynced}, prices: ${result.pricesSaved}`,
