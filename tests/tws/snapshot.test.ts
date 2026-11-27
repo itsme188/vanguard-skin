@@ -503,11 +503,27 @@ describe("fetchSnapshotPrices", () => {
         clock: clockSeq(AT_1959, AT_2001),
       });
       expect(mockApi.getMarketDataSnapshot).toHaveBeenCalledTimes(1);
-      expect(results).toHaveLength(1);
+      // Nothing stored, so nothing returned: callers count results as prices updated.
+      expect(results).toEqual([]);
       expect((db.prepare("SELECT COUNT(*) AS c FROM prices").get() as { c: number }).c).toBe(0);
       expect(after()).toEqual(before);
       // The market-data type is still put back to real time.
       expect(mockApi.setMarketDataType.mock.calls).toEqual([[MarketDataType.DELAYED_FROZEN], [MarketDataType.REALTIME]]);
+    });
+
+    it("with no nowEt, the start clock reading picks the tick priority", async () => {
+      mockApi.getMarketDataSnapshot.mockResolvedValue(
+        mockMarketData([
+          { type: IBApiTickType.LAST, value: 31 },
+          { type: IBApiTickType.CLOSE, value: 30.5 },
+        ]),
+      );
+      // 15:00 Eastern is inside regular hours: LAST wins.
+      const rth = await fetchSnapshotPrices(db, { securityIds: [secId], clock: () => AT_1500 });
+      expect(rth[0].tickType).toBe("LAST");
+      // 19:59 Eastern is outside regular hours: CLOSE wins.
+      const evening = await fetchSnapshotPrices(db, { securityIds: [secId], clock: () => AT_1959 });
+      expect(evening[0].tickType).toBe("CLOSE");
     });
 
     it("an explicit past asOfDate is never skipped by the rollover rule", async () => {

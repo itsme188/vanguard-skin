@@ -118,8 +118,9 @@ export async function fetchSnapshotPrices(
   setMarketDataTypeCounted(api, MarketDataType.DELAYED_FROZEN);
 
   // Computed ONCE per run (not per security) — the whole batch shares the
-  // same instant's RTH/outside-RTH regime.
-  const tickPriority = tickPriorityFor(options?.nowEt ?? nowET());
+  // same instant's RTH/outside-RTH regime: the start clock reading, so an
+  // injected clock drives the tick priority too.
+  const tickPriority = tickPriorityFor(options?.nowEt ?? nowET(startedAt));
 
   let securities: SecurityRow[];
   if (options?.securityIds?.length) {
@@ -299,6 +300,8 @@ export async function fetchSnapshotPrices(
   // this point, so this is a pure DB tail with no further awaiting.
   // Second gate check (D7): the batches above take up to ~2 minutes, and a
   // run that started at 19:59 must not store prices dated today at 20:01.
+  // Nothing is stored, so nothing is returned either (the same shape as the
+  // skip at the start): callers count the results as prices updated.
   const lateSkip = pendingWrites.length > 0 ? liveWriteSkipReason(today, clock()) : null;
   if (lateSkip !== null) {
     console.log(
@@ -321,5 +324,5 @@ export async function fetchSnapshotPrices(
     // Ignore — non-critical
   }
 
-  return results;
+  return lateSkip !== null ? [] : results;
 }
