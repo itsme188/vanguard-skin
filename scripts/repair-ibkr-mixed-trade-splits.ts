@@ -74,9 +74,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import {
-  ibkrTradeOrderKey,
+  ibkrTradeOrderKeyOfNotes,
   isUntimedTradeOrderKey,
-  readIbkrExecutionTime,
   readIbkrTradeDirection,
   type IbkrTradeDirection,
 } from "@/lib/import/ibkr-trade-direction";
@@ -256,7 +255,7 @@ export function planMixedTradeSplits(db: Database.Database, config: RepairConfig
     const direction = readIbkrTradeDirection(row.notes);
     // A usable time is one ibkrTradeOrderKey places on the trade date
     // (stamped on it, or an evening fill booked to it); phases 0 and 3 refuse.
-    if (!direction || isUntimedTradeOrderKey(ibkrTradeOrderKey(readIbkrExecutionTime(row.notes), cfg.tradeDate, false))) {
+    if (!direction || isUntimedTradeOrderKey(ibkrTradeOrderKeyOfNotes(row.notes, cfg.tradeDate, false))) {
       refusals.push(`${label}: no IBKR direction evidence with a broker time that belongs to the trade date`);
       continue;
     }

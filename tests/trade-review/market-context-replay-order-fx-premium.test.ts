@@ -24,7 +24,7 @@ import {
   type GroupedTrade,
 } from "@/lib/compute/trade-roundtrips";
 import { getMarketContext, formatMarketContext } from "@/lib/trade-review/market-context";
-import { ibkrTradeDirectionNote } from "@/lib/import/ibkr-trade-direction";
+import { ibkrExecutionTimeNote, ibkrTradeDirectionNote } from "@/lib/import/ibkr-trade-direction";
 import {
   createPendingTestDb,
   seedSec,
@@ -92,6 +92,24 @@ describe("Y1: same-day lots and sales follow the engine's replay order", () => {
       .prepare("SELECT COALESCE(SUM(quantity_sold), 0) AS q FROM tax_lot_sales WHERE sale_transaction_id = ?")
       .get(sale) as { q: number };
     expect(consumed.q).toBe(12); // the engine saw the same-day buy as held
+    const [ctx] = getMarketContext(db, trades, ACCT);
+    expect(ctx.remainingPosition!.remainingShares).toBeCloseTo(3);
+    expect(ctx.remainingPosition!.isTrim).toBe(true);
+  });
+
+  it("parity with the engine (R-F1): an execution-time line without direction evidence is ignored", () => {
+    // Same rows as the time-less case above, each carrying only the line every
+    // new Trades row gets: both the engine and this copy still put the buy first.
+    const sec = seedSec(db, "ZZA");
+    fill(sec, "2026-01-05", "BUY", 10, 10);
+    const sale = fill(sec, "2026-02-10", "SELL", 12, 12, ibkrExecutionTimeNote("2026-02-10, 10:00:00")!);
+    fill(sec, "2026-02-10", "BUY", 5, 11, ibkrExecutionTimeNote("2026-02-10, 11:00:00")!);
+
+    const trades = grouped();
+    const consumed = db
+      .prepare("SELECT COALESCE(SUM(quantity_sold), 0) AS q FROM tax_lot_sales WHERE sale_transaction_id = ?")
+      .get(sale) as { q: number };
+    expect(consumed.q).toBe(12);
     const [ctx] = getMarketContext(db, trades, ACCT);
     expect(ctx.remainingPosition!.remainingShares).toBeCloseTo(3);
     expect(ctx.remainingPosition!.isTrim).toBe(true);

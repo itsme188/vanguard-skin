@@ -75,10 +75,24 @@ export function readIbkrExecutionTime(notes: string | null | undefined): string 
  *   "3"           no usable time, a close (last)
  * A stamp that belongs to neither this date nor a rollover onto it counts as
  * no usable time.
+ *
+ * Ruling R-F1 (2026-11-27, amends D5): phases 1 and 2 need DIRECTION
+ * EVIDENCE (an "IBKR trade direction:" note with open or close true). A row
+ * without it always takes phase 0 or 3, whatever execution time it carries:
+ * buys first and sells last is the engine's long-standing safe order when
+ * the side of a fill is unknown, and the execution-time line on a no-code
+ * row (every new Trades row, and stored rows after the overnight repair)
+ * must not change how history replays. Callers read a row through
+ * `ibkrTradeOrderKeyOfNotes`, which supplies `hasDirection`.
  */
-export function ibkrTradeOrderKey(executionTime: string | null, tradeDate: string, opening: boolean): string {
+export function ibkrTradeOrderKey(
+  executionTime: string | null,
+  tradeDate: string,
+  opening: boolean,
+  hasDirection: boolean,
+): string {
   const noTime = opening ? "0" : "3";
-  if (executionTime == null) return noTime;
+  if (!hasDirection || executionTime == null) return noTime;
   const stamp = parseExecutionStamp(executionTime);
   if (!stamp) return noTime;
   const full = `${stamp.date} ${stamp.time}`;
@@ -88,6 +102,16 @@ export function ibkrTradeOrderKey(executionTime: string | null, tradeDate: strin
     if ("tradeDate" in rolled && rolled.tradeDate === tradeDate) return `1 ${full}`;
   }
   return noTime;
+}
+
+/**
+ * The replay key of a stored row, read from its notes: the execution time
+ * (`readIbkrExecutionTime`) counts only when the notes carry direction
+ * evidence (`readIbkrTradeDirection`, ruling R-F1). The lot engine, the
+ * trade-review replay copy and the mixed-trade repair all call this.
+ */
+export function ibkrTradeOrderKeyOfNotes(notes: string | null | undefined, tradeDate: string, opening: boolean): string {
+  return ibkrTradeOrderKey(readIbkrExecutionTime(notes), tradeDate, opening, readIbkrTradeDirection(notes) !== null);
 }
 
 /** True when a key is phase 0 or 3: the trade carries no usable time for its date. */
