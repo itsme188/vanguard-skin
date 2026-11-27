@@ -10,7 +10,8 @@
  *     symbol, quantity and amount must agree with the statement row;
  *   - it is re-dated only when its stored trade_date equals the parsed clock
  *     date (the date in the execution-time line) and the parser rolled it;
- *   - the execution-time note line is added where it is missing.
+ *   - the execution-time note line is added on a re-dated row, and on a row
+ *     with no usable time (no line and no direction-note time); ruling R-T4a.
  * Anything the statement does not explain is listed with a reason and left
  * alone. Saved trade reviews are listed, never rewritten.
  *
@@ -35,7 +36,14 @@ export type IbkrTradeDateUnexplainedReason =
   | "no_statement_row"
   | "date_mismatch"
   | "out_of_scope"
-  | "calendar_not_covered";
+  | "calendar_not_covered"
+  /**
+   * The statement row's Date/Time cell could not be read, so the parser kept
+   * the printed date without checking the trade-date rule (it warns "the
+   * execution time could not be read"). The stored date agrees with the
+   * statement, but nothing proves it is the trade date: listed for review.
+   */
+  | "unreadable_stamp";
 
 export interface IbkrTradeDateRepairStatement {
   batchId: number;
@@ -159,8 +167,11 @@ export function planIbkrTradeDateRepair(
         unexplained.push({ id: row.id, reason: "date_mismatch" });
         continue;
       }
-      // No readable stamp: the parser kept the printed date; no line to add.
-      if (stamp == null || clockDate == null) continue;
+      // No readable stamp: the parser kept the printed date unchecked.
+      if (stamp == null || clockDate == null) {
+        unexplained.push({ id: row.id, reason: "unreadable_stamp" });
+        continue;
+      }
 
       const rolled = tx.tradeDate !== clockDate;
       if (!rolled && clockWouldRoll(stamp)) {
@@ -174,11 +185,17 @@ export function planIbkrTradeDateRepair(
         continue;
       }
 
+      const to = tx.tradeDate;
+      // Ruling R-T4a: the execution-time line is written only on a re-dated
+      // row, or on a row with no usable time at all. A row that keeps its date
+      // and already has a time (the line, or a direction note's time, which
+      // readIbkrExecutionTime falls back to) is left untouched: the line would
+      // add nothing and the repair touches the fewest rows.
+      if (to === row.trade_date && storedStamp != null) continue;
       const line = ibkrExecutionTimeNote(stamp);
       if (!line) continue;
       const hasLine = (row.notes ?? "").split("\n").includes(line);
       const notesAfter = hasLine ? (row.notes ?? "") : [line, row.notes].filter((n): n is string => !!n).join("\n");
-      const to = tx.tradeDate;
       if (to === row.trade_date && hasLine) continue;
 
       changes.push({

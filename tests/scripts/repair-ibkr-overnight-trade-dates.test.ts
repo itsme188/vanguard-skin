@@ -35,6 +35,8 @@ const CSV = [
   'Trades,Data,Order,Stocks,CAD,U0000000,TESTC,"2026-12-10, 22:15:00",2,50,50,-100,-1,100,0,0,O',
   // Calendar not covered: a 2027-12-31 evening roll is past the holiday calendar.
   'Trades,Data,Order,Stocks,USD,U0000000,TEST,"2027-12-31, 21:00:00",1,100,100,-100,-1,100,0,0,O',
+  // Unreadable stamp (no seconds): the parser keeps the printed date unchecked.
+  'Trades,Data,Order,Stocks,USD,U0000000,TEST,"2026-12-08, 9:30",4,100,100,-400,-1,400,0,0,O',
 ].join("\n");
 
 const KEY_EVENING = "ibkr:trade:2026-12-07:TEST:10:-1000";
@@ -43,6 +45,12 @@ const KEY_DAY = "ibkr:trade:2026-12-09:TEST:-5:520";
 const KEY_MISMATCH = "ibkr:trade:2026-12-10:TEST:3:-300";
 const KEY_OUT = "ibkr:trade:2026-12-10:TESTC:2:-100";
 const KEY_UNCOVERED = "ibkr:trade:2027-12-31:TEST:1:-100";
+const KEY_UNREADABLE = "ibkr:trade:2026-12-08:TEST:4:-400";
+const DIRECTION_PREFIX = "IBKR trade direction: ";
+
+/** Notes as a pre-Task-2 row carries them: the direction line only. */
+const directionOnly = (notes: string | null) =>
+  (notes ?? "").split("\n").filter((l) => l.startsWith(DIRECTION_PREFIX)).join("\n");
 
 type Row = {
   id: number;
@@ -103,27 +111,54 @@ describe("repair of stored IBKR evening trade dates", () => {
     expect(plan.changes.map((c) => c.sourceKey).sort()).toEqual([KEY_MONTH, KEY_EVENING].sort());
   });
 
-  it("a row with a 15:00 stamp plans nothing", () => {
+  it("a legacy row with a 15:00 stamp and a direction-note time plans nothing (R-T4a)", () => {
+    const day = row(KEY_DAY);
+    const legacyNotes = directionOnly(day.notes);
+    expect(readIbkrTradeDirection(legacyNotes)?.time).toBe("2026-12-09 15:00:00");
+    expect(legacyNotes).not.toContain("IBKR execution time:");
+    db.prepare("UPDATE transactions SET notes=? WHERE id=?").run(legacyNotes, day.id);
+
+    const plan = planIbkrTradeDateRepair(db, statements());
+    expect(plan.changes.some((c) => c.id === day.id)).toBe(false);
+    expect(plan.unexplained.some((u) => u.id === day.id)).toBe(false);
+  });
+
+  it("a row that keeps its date and already has the execution-time line plans nothing", () => {
     const plan = planIbkrTradeDateRepair(db, statements());
     const id = row(KEY_DAY).id;
     expect(plan.changes.some((c) => c.id === id)).toBe(false);
     expect(plan.unexplained.some((u) => u.id === id)).toBe(false);
   });
 
-  it("adds the execution-time line to a legacy row that lacks it and keeps its direction line", () => {
+  it("lists a row whose statement stamp cannot be read", () => {
+    const unreadable = row(KEY_UNREADABLE);
+    expect(unreadable.trade_date).toBe("2026-12-08");
+    const plan = planIbkrTradeDateRepair(db, statements());
+    expect(plan.unexplained).toContainEqual({ id: unreadable.id, reason: "unreadable_stamp" });
+    expect(plan.changes.some((c) => c.id === unreadable.id)).toBe(false);
+  });
+
+  it("refuses a statement whose filename is not the batch's", () => {
+    const parsed = parseIbkrActivity(CSV, FILENAME).transactions;
+    expect(() => planIbkrTradeDateRepair(db, [{ batchId, filename: "other.csv", parsed }])).toThrow(
+      /filename does not match/,
+    );
+  });
+
+  it("adds the execution-time line to a re-dated legacy row and keeps its direction line", () => {
     const legacy = row(KEY_EVENING);
-    const directionOnly = (legacy.notes ?? "").split("\n").filter((l) => l.startsWith("IBKR trade direction: ")).join("\n");
-    expect(directionOnly).not.toBe("");
-    db.prepare("UPDATE transactions SET notes=? WHERE id=?").run(directionOnly, legacy.id);
+    const legacyNotes = directionOnly(legacy.notes);
+    expect(legacyNotes).not.toBe("");
+    db.prepare("UPDATE transactions SET notes=? WHERE id=?").run(legacyNotes, legacy.id);
 
     const change = planIbkrTradeDateRepair(db, statements()).changes.find((c) => c.id === legacy.id);
-    expect(change?.notesBefore).toBe(directionOnly);
+    expect(change).toMatchObject({ from: "2026-12-07", to: "2026-12-08", notesBefore: legacyNotes });
     expect(change?.notesAfter).toContain("IBKR execution time: 2026-12-07 22:30:00");
-    expect(readIbkrTradeDirection(change?.notesAfter)).toEqual(readIbkrTradeDirection(directionOnly));
+    expect(readIbkrTradeDirection(change?.notesAfter)).toEqual(readIbkrTradeDirection(legacyNotes));
     expect(readIbkrExecutionTime(change?.notesAfter)).toBe("2026-12-07 22:30:00");
   });
 
-  it("a legacy daytime row with no execution-time line gets the line and keeps its date", () => {
+  it("a daytime row with no direction note and no line gets a line-only change (R-T4a)", () => {
     const day = row(KEY_DAY);
     db.prepare("UPDATE transactions SET notes=NULL WHERE id=?").run(day.id);
     const change = planIbkrTradeDateRepair(db, statements()).changes.find((c) => c.id === day.id);
@@ -249,6 +284,11 @@ describe("repair script contract", () => {
     path.join(process.cwd(), "scripts", "repair-ibkr-overnight-trade-dates.ts"),
     "utf8",
   );
+
+  it("leaves the filename check to the planner, fed the file's basename", () => {
+    expect(src).toContain("const filename = path.basename(entry.path);");
+    expect(src).not.toContain("SELECT filename FROM import_batches");
+  });
 
   it("takes its database from --db or REPAIR_DB_PATH and prints the path before opening it", () => {
     expect(src).toContain('"--db"');

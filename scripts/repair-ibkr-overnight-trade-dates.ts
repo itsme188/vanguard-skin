@@ -37,6 +37,7 @@ const REASONS: IbkrTradeDateUnexplainedReason[] = [
   "date_mismatch",
   "out_of_scope",
   "calendar_not_covered",
+  "unreadable_stamp",
 ];
 
 function optionValue(args: string[], key: string): string | undefined {
@@ -76,15 +77,14 @@ async function main() {
 
   const db = new Database(dbPath, { readonly: !apply, fileMustExist: true });
   try {
+    // The planner is the one filename check: it refuses a batch whose
+    // import_batches.filename is not the statement file's basename.
     const statements = entries.map((entry) => {
-      const batch = db.prepare("SELECT filename FROM import_batches WHERE id=?").get(entry.batchId) as
-        | { filename: string }
-        | undefined;
-      if (batch?.filename !== path.basename(entry.path)) throw new Error(`Batch ${entry.batchId} filename does not match`);
+      const filename = path.basename(entry.path);
       return {
         batchId: entry.batchId,
-        filename: batch.filename,
-        parsed: parseIbkrActivity(fs.readFileSync(entry.path, "utf8"), batch.filename).transactions,
+        filename,
+        parsed: parseIbkrActivity(fs.readFileSync(entry.path, "utf8"), filename).transactions,
       };
     });
 
