@@ -47,4 +47,23 @@ describe("ManageSourcesModal accessibility and copy (B32)", () => {
     expect(src).toContain('e.key !== "Tab"');
     expect(src).toContain("opener?.focus?.()");
   });
+
+  it("Enter in the Add Manually fields submits the form, as the Add Source button does", () => {
+    const at = anchorIndex(src, "{/* Manual add form */}");
+    const chunk = src.slice(at, at + 1800);
+    expect(chunk).toContain("<form");
+    expect(chunk).toMatch(/onSubmit=\{\(e\) => \{\s*e\.preventDefault\(\);\s*void handleAddManual\(\);/);
+    expect(chunk).toContain('type="submit"');
+    // The click handler is gone from the button: one path, the form's submit.
+    expect(chunk).not.toContain("onClick={handleAddManual}");
+  });
+
+  it("every text box has an accessible name; each prompt note names its source", () => {
+    const note = anchorIndex(src, 'placeholder="How to read this source (optional prompt note)"');
+    expect(src.slice(note - 500, note + 200)).toContain("aria-label={`Prompt note for ${s.name}`}");
+    const form = anchorIndex(src, "{/* Manual add form */}");
+    const chunk = src.slice(form, form + 1800);
+    expect(chunk).toContain('aria-label="Source name"');
+    expect(chunk).toContain('aria-label="Sender email"');
+  });
 });
