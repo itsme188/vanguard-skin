@@ -920,7 +920,8 @@ function symbolKeyedOnly(pending: TrialFormState["pending"]): TrialFormState["pe
  * fetch stays pending unless the symbol changed. An edit that changes the
  * contract key clears the quote, and clears the price too when the box still
  * holds that quote's mid. A symbol change forgets the lookup, the chain and
- * the fetch. A reply that no longer answers the form, or arrives after cancel,
+ * the fetch, and in a shares draft clears a price that is still the old name's
+ * prefilled app price (a typed price stays). A reply that no longer answers the form, or arrives after cancel,
  * is dropped (the same state is returned).
  */
 export function trialFormReducer(state: TrialFormState, action: TrialFormAction): TrialFormState {
@@ -950,6 +951,18 @@ export function trialFormReducer(state: TrialFormState, action: TrialFormAction)
       const symbolChanged = trialSymbolKey(draft) !== trialSymbolKey(state.draft);
       // The quote's mid belonged to the other contract: it goes with the quote. A typed price stays.
       if (keyChanged && state.quote && action.patch.price === undefined && Number(draft.price.trim()) === state.quote.mid) {
+        draft = { ...draft, price: "" };
+      }
+      // Shares: a price still equal to the previous name's app price was the prefill, not the
+      // owner's figure. It goes with that name, and the new name's lookup fills the box again.
+      if (
+        symbolChanged &&
+        draft.kind === "shares" &&
+        action.patch.price === undefined &&
+        state.security?.price != null &&
+        draft.price.trim() !== "" &&
+        Number(draft.price.trim()) === state.security.price
+      ) {
         draft = { ...draft, price: "" };
       }
       let messages = without(state.messages, "entry");
