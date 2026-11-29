@@ -52,7 +52,7 @@ export function ManageSourcesModal({
   const [showDiscover, setShowDiscover] = useState(false);
   const [addedEmails, setAddedEmails] = useState<Set<string>>(new Set());
   const [showManual, setShowManual] = useState(false);
-  const manualFormRef = useRef<HTMLDivElement>(null);
+  const manualFormRef = useRef<HTMLFormElement>(null);
   const discoverResultsRef = useRef<HTMLDivElement>(null);
   const [manualName, setManualName] = useState("");
   const [manualEmail, setManualEmail] = useState("");
@@ -713,6 +713,7 @@ export function ManageSourcesModal({
                           setNoteDrafts((prev) => ({ ...prev, [s.id]: e.target.value }))
                         }
                         onBlur={() => void handleNoteBlur(s.id)}
+                        aria-label={`Prompt note for ${s.name}`}
                         placeholder="How to read this source (optional prompt note)"
                         className="mt-1.5 w-full px-2 py-1 rounded-md bg-canvas border border-edge text-xs text-ink placeholder:text-ink-faint focus:outline-none focus:border-gold"
                       />
@@ -961,9 +962,20 @@ export function ManageSourcesModal({
 
           {/* Manual add form */}
           {showManual && (
-            <div ref={manualFormRef} className="space-y-2 p-3 rounded-lg border border-edge bg-raised/50 scroll-mb-16">
+            <form
+              ref={manualFormRef}
+              // A real form, so Enter in either field adds the source as the button does.
+              // noValidate: the server's own refusal sentence stays the one wording for a bad address.
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleAddManual();
+              }}
+              className="space-y-2 p-3 rounded-lg border border-edge bg-raised/50 scroll-mb-16"
+            >
               <input
                 type="text"
+                aria-label="Source name"
                 placeholder="Source name (e.g. Morning Brew)"
                 value={manualName}
                 onChange={(e) => setManualName(e.target.value)}
@@ -971,19 +983,20 @@ export function ManageSourcesModal({
               />
               <input
                 type="email"
+                aria-label="Sender email"
                 placeholder="Sender email (e.g. newsletter@morningbrew.com)"
                 value={manualEmail}
                 onChange={(e) => setManualEmail(e.target.value)}
                 className="w-full px-3 py-2 rounded-md bg-canvas border border-edge text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:border-gold"
               />
               <button
-                onClick={handleAddManual}
+                type="submit"
                 disabled={adding || !manualName.trim() || !manualEmail.trim()}
                 className={`px-3 py-1.5 rounded-md text-sm font-medium ${GOLD_FILL_CLASSES} hover:brightness-110 transition-[filter,scale] active:scale-[0.96] disabled:opacity-50 disabled:cursor-not-allowed`}
               >
                 Add Source
               </button>
-            </div>
+            </form>
           )}
 
           {/* Discover results */}

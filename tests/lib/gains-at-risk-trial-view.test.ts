@@ -923,6 +923,48 @@ describe("fix round 1", () => {
     expect(trialFormReducer(s, { type: "reply", kind: "lookup", id: 1, ...sent, symbol: "ZZQ", payload: { ok: true, security } })).toBe(s);
   });
 
+  it("a symbol change in a shares draft clears a price that is still the old name's app price, so the new lookup fills it; a typed price is kept", () => {
+    const lookupReply = (s: TrialFormState, id: number, sec: TrialLookup): TrialFormState => {
+      const r = trialFormReducer(s, { type: "request", kind: "lookup", id });
+      return trialFormReducer(r, {
+        type: "reply",
+        kind: "lookup",
+        id,
+        revision: r.revision,
+        contractKey: r.contractKey,
+        symbol: sec.symbol,
+        payload: { ok: true, security: sec },
+      });
+    };
+    const other: TrialLookup = { ...security, securityId: 11, symbol: "ZZR", price: 80 };
+    const shares = (price: string) => opened({ kind: "shares", count: "", price });
+
+    // The prefilled price belongs to ZZQ: it goes when the symbol does, and ZZR's own price comes in.
+    let s = lookupReply(shares(""), 1, security);
+    expect(s.draft.price).toBe("505");
+    s = trialFormReducer(s, { type: "edit", patch: { symbol: "ZZR" } });
+    expect(s.draft.price).toBe("");
+    s = lookupReply(s, 2, other);
+    expect(s.draft.price).toBe("80");
+
+    // A price the owner typed over the prefill stays through a symbol change.
+    let typed = lookupReply(shares(""), 1, security);
+    typed = trialFormReducer(typed, { type: "edit", patch: { price: "500" } });
+    typed = trialFormReducer(typed, { type: "edit", patch: { symbol: "ZZR" } });
+    expect(typed.draft.price).toBe("500");
+    expect(lookupReply(typed, 2, other).draft.price).toBe("500");
+
+    // An edit that sets the price together with the symbol is taken as given.
+    let both = lookupReply(shares(""), 1, security);
+    both = trialFormReducer(both, { type: "edit", patch: { symbol: "ZZR", price: "505" } });
+    expect(both.draft.price).toBe("505");
+
+    // An option's premium is never the name's share price: it is left alone.
+    let option = lookupReply(opened({ price: "505" }), 1, security);
+    option = trialFormReducer(option, { type: "edit", patch: { symbol: "ZZR" } });
+    expect(option.draft.price).toBe("505");
+  });
+
   it("a contract change after a quote clears the price when it is still that quote's mid; a hand-typed price is kept", () => {
     const q = { ...quote, mid: 6.4 };
     let s = withQuote(opened({ strike: "480", price: "" }), q);
