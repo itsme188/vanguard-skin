@@ -1,57 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-type Theme = "light" | "dark";
-
-const STORAGE_KEY = "vgs:theme";
-
-function readTheme(): Theme {
-  if (typeof document === "undefined") return "light";
-  const attr = document.documentElement.getAttribute("data-theme");
-  return attr === "dark" ? "dark" : "light";
-}
+import { useSyncExternalStore } from "react";
+import { readTheme, serverTheme, subscribeTheme, toggleTheme } from "./theme-store";
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<Theme>("light");
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setTheme(readTheme());
-    setMounted(true);
-  }, []);
-
-  function toggle() {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    try {
-      localStorage.setItem(STORAGE_KEY, next);
-    } catch {
-      // localStorage unavailable (private mode); attribute change still applies for this session
-    }
-    setTheme(next);
-  }
-
-  // Render a stable placeholder until mounted to avoid hydration mismatch
-  // (the anti-FOUC script in app/layout.tsx already set data-theme correctly,
-  // but React doesn't know what value it picked).
-  if (!mounted) {
-    return (
-      <button
-        type="button"
-        aria-label="Toggle theme"
-        className="w-10 h-10 inline-flex items-center justify-center text-ink-faint"
-      >
-        <SunIcon />
-      </button>
-    );
-  }
-
+  // Every button reads the one shared theme (theme-store.ts). Hydration uses the
+  // server's light snapshot, then React re-reads the real one, so there is no
+  // mismatch and no button can hold a stale copy.
+  const theme = useSyncExternalStore(subscribeTheme, readTheme, serverTheme);
   const isDark = theme === "dark";
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={toggleTheme}
       aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
       title={isDark ? "Switch to light theme" : "Switch to dark theme"}
       className="w-10 h-10 inline-flex items-center justify-center text-ink-faint hover:text-gold-ink transition-colors"
