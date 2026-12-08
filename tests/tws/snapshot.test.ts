@@ -22,7 +22,9 @@ const TRADING_DAY = "2026-01-02";
 
 // Fixed ET wall-clock times so tick-priority tests are deterministic
 // regardless of when the suite actually runs (it would otherwise flip
-// between RTH/outside-RTH ordering depending on real time-of-day).
+// between RTH/outside-RTH ordering depending on real time-of-day). Since
+// 2026-12-08 a LAST tick is stored only inside the regular session, so every
+// test that expects a LAST price stored pins RTH_TIME.
 const RTH_TIME = "10:00"; // inside 09:30-16:00 ET
 const AFTER_CLOSE_TIME = "17:30"; // outside — after the close
 const PRE_OPEN_TIME = "08:00"; // outside — before the open
@@ -91,7 +93,11 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, {
+      securityIds: [secId],
+      asOfDate: TRADING_DAY,
+      nowEt: RTH_TIME,
+    });
 
     expect(results).toHaveLength(1);
     expect(results[0].symbol).toBe("AAPL");
@@ -115,7 +121,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
     const before = marketDataTypeGeneration();
-    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
     expect(mockApi.setMarketDataType.mock.calls).toEqual([[MarketDataType.DELAYED_FROZEN], [MarketDataType.REALTIME]]);
     expect(marketDataTypeGeneration()).toBe(before + 2);
   });
@@ -131,7 +137,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
     expect(results[0].price).toBe(420.00);
     expect(results[0].tickType).toBe("CLOSE");
   });
@@ -147,7 +153,11 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, {
+      securityIds: [secId],
+      asOfDate: TRADING_DAY,
+      nowEt: RTH_TIME,
+    });
     expect(results[0].price).toBe(250.75);
     expect(results[0].tickType).toBe("DELAYED_LAST");
   });
@@ -163,7 +173,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
     expect(results[0].price).toBe(72.30);
     expect(results[0].tickType).toBe("DELAYED_CLOSE");
   });
@@ -195,8 +205,10 @@ describe("fetchSnapshotPrices", () => {
     const secId = seedSecurity(db, "NET", { conId: 401 });
 
     // Mirrors the verified live bug: an after-hours LAST print (330.00, an
-    // AH earnings spike) must NOT beat the real RTH CLOSE (284.43) once the
-    // 30-min background sync runs post-market.
+    // AH earnings spike) must never be stored once the 30-min background sync
+    // runs post-market. (2026-12-08: before 20:00 Eastern the CLOSE tick is
+    // the PREVIOUS session's close, so it is stored under that session; see
+    // the "session dating" block below.)
     const mockApi = {
       setMarketDataType: vi.fn(),
       getMarketDataSnapshot: vi.fn().mockResolvedValue(
@@ -289,6 +301,7 @@ describe("fetchSnapshotPrices", () => {
     const results = await fetchSnapshotPrices(db, {
       securityIds: [secId1, secId2],
       asOfDate: TRADING_DAY,
+      nowEt: RTH_TIME,
     });
 
     expect(results).toHaveLength(2);
@@ -319,7 +332,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     const price = db
       .prepare("SELECT close_price, source FROM prices WHERE security_id = ? AND date = ?")
@@ -339,7 +352,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    await fetchSnapshotPrices(db, { asOfDate: TRADING_DAY });
+    await fetchSnapshotPrices(db, { asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     // First call should set DELAYED_FROZEN (4), last call should reset to REALTIME (1)
     const calls = mockApi.setMarketDataType.mock.calls;
@@ -361,7 +374,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
     expect(results[0].price).toBeNull();
     expect(results[0].tickType).toBe("NONE");
   });
@@ -378,7 +391,7 @@ describe("fetchSnapshotPrices", () => {
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     // Both should be fetched — snapshot now covers all held securities
     expect(results).toHaveLength(2);
@@ -401,6 +414,7 @@ describe("fetchSnapshotPrices", () => {
     const events: Array<{ symbol: string; status: string }> = [];
     await fetchSnapshotPrices(db, {
       asOfDate: TRADING_DAY,
+      nowEt: RTH_TIME,
       onProgress: (p) => events.push({ symbol: p.symbol, status: p.status }),
     });
 
@@ -490,6 +504,7 @@ describe("fetchSnapshotPrices", () => {
     });
 
     it("at 15:00 writes the price dated the day", async () => {
+      mockApi.getMarketDataSnapshot.mockResolvedValue(mockMarketData([{ type: IBApiTickType.LAST, value: 30.5 }]));
       await fetchSnapshotPrices(db, { securityIds: [secId], nowEt: "15:00", clock: () => AT_1500 });
       expect(db.prepare("SELECT date, close_price FROM prices WHERE security_id = ?").all(secId)).toEqual([
         { date: ROLL_DAY, close_price: 30.5 },
@@ -533,6 +548,133 @@ describe("fetchSnapshotPrices", () => {
   });
 });
 
+// 2026-12-08: TWS rows appeared one session behind. Before about 20:15
+// Eastern, IBKR's CLOSE tick is the PREVIOUS session's close (verified on
+// every stored row since August against daily bars), and the snapshot stamped
+// it with today's date. The dating rule now follows the tick: a session price
+// (LAST / DELAYED_LAST) during the regular session is dated today; a CLOSE /
+// DELAYED_CLOSE read before the 20:00 rollover is dated the previous trading
+// day. US-dollar listings only; a foreign listing keeps its old dating.
+describe("fetchSnapshotPrices — session dating", () => {
+  let db: Database.Database;
+  // Fri 2026-01-02; the previous trading day is Wed 2025-12-31 (Jan 1 closed).
+  const DAY = "2026-01-02";
+  const PREV = "2025-12-31";
+
+  beforeEach(() => {
+    db = new Database(":memory:");
+    db.pragma("foreign_keys = ON");
+    runMigrations(db);
+    vi.clearAllMocks();
+  });
+
+  function mockTicks(ticks: Array<{ type: number; value: number }>) {
+    const mockApi = {
+      setMarketDataType: vi.fn(),
+      getMarketDataSnapshot: vi.fn().mockResolvedValue(mockMarketData(ticks)),
+    };
+    mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
+  }
+
+  function rows(secId: number) {
+    return db
+      .prepare("SELECT date, close_price FROM prices WHERE security_id = ? ORDER BY date")
+      .all(secId);
+  }
+
+  it("after the close, stores the CLOSE tick under the previous trading day and nothing under today", async () => {
+    const secId = seedSecurity(db, "ZZNET", { conId: 7001 });
+    mockTicks([
+      { type: IBApiTickType.LAST, value: 330.0 },
+      { type: IBApiTickType.CLOSE, value: 296.79 },
+    ]);
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "16:28" });
+    expect(rows(secId)).toEqual([{ date: PREV, close_price: 296.79 }]);
+    expect(results[0]).toMatchObject({ price: 296.79, tickType: "CLOSE", priceDate: PREV });
+  });
+
+  it("before the open, stores the CLOSE tick under the previous trading day", async () => {
+    const secId = seedSecurity(db, "ZZPRE", { conId: 7002 });
+    mockTicks([
+      { type: IBApiTickType.LAST, value: 12.4 },
+      { type: IBApiTickType.DELAYED_CLOSE, value: 12.0 },
+    ]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "08:00" });
+    expect(rows(secId)).toEqual([{ date: PREV, close_price: 12.0 }]);
+  });
+
+  it("during the session, stores LAST under today and CLOSE under the previous trading day", async () => {
+    const secId = seedSecurity(db, "ZZRTH", { conId: 7003 });
+    mockTicks([
+      { type: IBApiTickType.LAST, value: 175.5 },
+      { type: IBApiTickType.CLOSE, value: 170.0 },
+    ]);
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "10:00" });
+    expect(rows(secId)).toEqual([
+      { date: PREV, close_price: 170.0 },
+      { date: DAY, close_price: 175.5 },
+    ]);
+    // The result reports the price dated today.
+    expect(results[0]).toMatchObject({ price: 175.5, tickType: "LAST", priceDate: DAY });
+  });
+
+  it("during the session, a CLOSE tick alone is never dated today", async () => {
+    const secId = seedSecurity(db, "ZZCLS", { conId: 7004 });
+    mockTicks([{ type: IBApiTickType.CLOSE, value: 50.0 }]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "11:00" });
+    expect(rows(secId)).toEqual([{ date: PREV, close_price: 50.0 }]);
+  });
+
+  it("after an early close, a LAST tick is not stored under today", async () => {
+    // Fri 2026-11-27 closes at 13:00 Eastern; the previous trading day is Wed 11-25.
+    const secId = seedSecurity(db, "ZZEARLY", { conId: 7005 });
+    mockTicks([
+      { type: IBApiTickType.LAST, value: 20.5 },
+      { type: IBApiTickType.CLOSE, value: 20.0 },
+    ]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: "2026-11-27", nowEt: "14:00" });
+    expect(rows(secId)).toEqual([{ date: "2026-11-25", close_price: 20.0 }]);
+  });
+
+  it("an after-hours LAST with no CLOSE stores nothing", async () => {
+    const secId = seedSecurity(db, "ZZAH", { conId: 7006 });
+    mockTicks([{ type: IBApiTickType.LAST, value: 99.0 }]);
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "17:30" });
+    expect(rows(secId)).toEqual([]);
+    expect(results[0]).toMatchObject({ price: null, priceDate: null });
+  });
+
+  it("an option takes the same dating as a stock", async () => {
+    const secId = seedSecurity(db, "ZZ    260116C00100000", { securityType: "option", conId: 7007 });
+    mockTicks([{ type: IBApiTickType.CLOSE, value: 3.2 }]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "18:00" });
+    expect(rows(secId)).toEqual([{ date: PREV, close_price: 3.2 }]);
+  });
+
+  it("a foreign listing keeps the old dating (CLOSE under today after the US close)", async () => {
+    const secId = seedSecurity(db, "ZZKR", { conId: 7008 });
+    db.prepare("UPDATE securities SET currency = 'KRW' WHERE id = ?").run(secId);
+    mockTicks([{ type: IBApiTickType.CLOSE, value: 1_697_000 }]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "17:30" });
+    expect(rows(secId)).toEqual([{ date: DAY, close_price: 1_697_000 }]);
+  });
+
+  it("bumps the synthetic-close check with the dates actually written", async () => {
+    const secId = seedSecurity(db, "ZZBUMP", { conId: 7009 });
+    const acct = ensureAccount(db);
+    // The held row seeded on 2026-01-01 becomes a statement-origin tombstone.
+    // Only a price dated on or before 01-01 moves the synthetic close: the
+    // CLOSE stored under 2025-12-31 does; one wrongly dated 01-02 would not.
+    db.prepare(
+      "INSERT OR REPLACE INTO holdings (account_id, security_id, quantity, as_of_date, source_key) VALUES (?, ?, 0, '2026-01-01', 'recon:closed-equity:z:stmt')",
+    ).run(acct, secId);
+    const before = getTaxInputGeneration(db);
+    mockTicks([{ type: IBApiTickType.CLOSE, value: 41.0 }]);
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: DAY, nowEt: "17:00" });
+    expect(getTaxInputGeneration(db)).toBe(before + 1);
+  });
+});
+
 describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardening, spec §4)", () => {
   let db: Database.Database;
 
@@ -556,7 +698,7 @@ describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardeni
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     expect(getTaxInputGeneration(db)).toBe(before);
   });
@@ -579,7 +721,7 @@ describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardeni
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     expect(results[0].price).toBe(12.34);
     expect(getTaxInputGeneration(db)).toBe(before + 1);
@@ -602,7 +744,7 @@ describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardeni
     };
     mockedGetIbApi.mockReturnValue(mockApi as unknown as ReturnType<typeof getIbApi>);
 
-    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY });
+    const results = await fetchSnapshotPrices(db, { securityIds: [secId], asOfDate: TRADING_DAY, nowEt: RTH_TIME });
 
     expect(results[0].price).toBe(10);
     expect(getTaxInputGeneration(db)).toBe(before);
@@ -640,7 +782,7 @@ describe("fetchSnapshotPrices — synthetic-close price bump (reconciler-hardeni
     );
 
     await expect(
-      fetchSnapshotPrices(db, { securityIds: [secA, secB], asOfDate: TRADING_DAY }),
+      fetchSnapshotPrices(db, { securityIds: [secA, secB], asOfDate: TRADING_DAY, nowEt: RTH_TIME }),
     ).rejects.toThrow();
 
     // AAA's price must have rolled back together with BBB's aborted insert —

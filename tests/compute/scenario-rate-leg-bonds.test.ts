@@ -180,11 +180,14 @@ describe("custom rate move: individual bonds", () => {
     expect(near.changePercent).toBeCloseTo(Math.exp(-(30 / 365) * 0.02) - 1, 10);
   });
 
-  it("a matured bond with a stored duration is matured, not priced", () => {
+  // A bond past its maturity date is not a holding (latestHoldingsPredicate,
+  // 2026-12-08): it never reaches the scenario, so it is neither priced nor
+  // counted as left out. Before, only the 1-day purge kept it out, and a row
+  // that escaped it showed here as "matured".
+  it("a matured bond is not a position in the scenario", () => {
     seed(SHORT_BOND, "ZZPAST", { name: "ZZ matured", type: "Bond", duration: 7, maturity: addDays(today, -5), price: 100, quantity: 1000 });
     const res = custom(200);
-    expect(rowOf(res, SHORT_BOND).changePercent).toBe(0);
-    expect(rowOf(res, SHORT_BOND).bondUnmodelledReason).toBe("matured");
+    expect(res.positionImpacts.find((p) => p.securityId === SHORT_BOND)).toBeUndefined();
   });
 
   it("no rate move, nothing left out", () => {

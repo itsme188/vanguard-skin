@@ -93,6 +93,57 @@ describe("purgeMaturedBondHoldings", () => {
     expect(remaining.n).toBe(1);
   });
 
+  // Regression (2026-12-08): the unscoped purge runs after every import and
+  // every sync, and it deleted the statement rows of every matured Treasury
+  // bill, so the months the bill was really held lost it from holdings (its
+  // value fell into inferred cash). Same class as the option purge fixed
+  // 2026-11-04.
+  it("never deletes a statement-sourced row for a bond that matured after that snapshot date", () => {
+    seedHolding(db, "ZZBILL1", "bond", "2026-11-12", {
+      accountName: "Taxable",
+      sourceKey: "canonical:hold:Vanguard Taxable:ZZBILL1:2026-10-31",
+      asOfDate: "2026-10-31",
+    });
+    seedHolding(db, "ZZBILL2", "bond", "2026-11-12", {
+      accountName: "Taxable",
+      sourceKey: "vanguard-pdf:holding:1:9:2026-10-31",
+      asOfDate: "2026-10-31",
+    });
+
+    const purged = purgeMaturedBondHoldings(db, 1, { today: "2026-12-08" });
+    expect(purged).toBe(0);
+    // The unscoped production path (no options) keeps them too.
+    expect(purgeMaturedBondHoldings(db)).toBe(0);
+    const remaining = db
+      .prepare(`SELECT COUNT(*) AS n FROM holdings`)
+      .get() as { n: number };
+    expect(remaining.n).toBe(2);
+  });
+
+  it("still deletes a live-sync row for a matured bond, statement row kept", () => {
+    const securityId = seedHolding(db, "ZZBILL3", "bond", "2026-11-12", {
+      accountName: "Taxable2",
+      sourceKey: "canonical:hold:Vanguard Taxable:ZZBILL3:2026-10-31",
+      asOfDate: "2026-10-31",
+    });
+    const acct = accountId(db, "Taxable2");
+    db.prepare(
+      `INSERT INTO holdings (account_id, security_id, quantity, as_of_date, source_key)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(acct, securityId, 10, "2026-11-11", "plaid:1:3:2026-11-11");
+
+    expect(purgeMaturedBondHoldings(db)).toBe(1);
+    const remaining = db
+      .prepare(`SELECT as_of_date, source_key FROM holdings ORDER BY as_of_date`)
+      .all() as { as_of_date: string; source_key: string }[];
+    expect(remaining).toEqual([
+      {
+        as_of_date: "2026-10-31",
+        source_key: "canonical:hold:Vanguard Taxable:ZZBILL3:2026-10-31",
+      },
+    ]);
+  });
+
   it("scoped Plaid mode deletes only live-origin rows in the synced account, using explicit ET today", () => {
     seedHolding(db, "ZZTB1", "bond", "2026-07-03", {
       accountName: "Taxable",

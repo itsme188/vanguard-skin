@@ -4,6 +4,9 @@ import { getIbApi } from "./client";
 import { setMarketDataTypeCounted } from "./market-data-type";
 import { mapSecurityType } from "./security-type-map";
 import { todayET, nowET } from "@/lib/calendar/date-utils";
+import { previousTradingDay } from "@/lib/calendar/market-holidays";
+import { inRegularSessionET } from "@/lib/calendar/market-session";
+import { TRADE_DATE_ROLLOVER_ET } from "@/lib/calendar/trade-date-rollover";
 import { liveWriteSkipReason } from "@/lib/calendar/live-write-gate";
 import { bumpIfPricesAffectSyntheticCloses } from "@/lib/compute/tax-convention";
 import type { PriceFetchProgress, SnapshotPriceResult } from "./types";
@@ -53,6 +56,84 @@ export function tickPriorityFor(nowEt: string): Array<{ tick: number; label: str
   // as OUTSIDE regular trading hours (CLOSE-first).
   const inRth = nowEt >= "09:30" && nowEt < "16:00";
   return inRth ? RTH_ORDER : OUTSIDE_RTH_ORDER;
+}
+
+/** One price the snapshot will store, and the date it describes. */
+export interface DatedSnapshotPrice {
+  date: string;
+  price: number;
+  tick: string;
+}
+
+/**
+ * Which prices a snapshot stores, and under which dates (2026-12-08).
+ *
+ * IBKR's CLOSE tick is "the last available closing price for the previous
+ * day". Until about 20:15 Eastern that is the PREVIOUS session's close, not
+ * today's: checked against the daily bars for every TWS row stored since
+ * August, a run that ended before 20:00 stored the previous session's close
+ * (or a figure within a few hundredths of a percent of it) and essentially
+ * never today's. The old code stamped it with today's date, so once the
+ * 20:00 live-write gate removed the late runs that used to overwrite it,
+ * nearly every day's row showed the day before's close.
+ *
+ * The rule for a US-dollar listing (stocks, ETFs, bonds and every option):
+ *   - LAST, else DELAYED_LAST, is today's price, and only during today's
+ *     regular session (09:30 to the day's close, early closes included).
+ *     Outside it LAST is a pre-market or after-hours print (the NET
+ *     2026-08-06 poisoning) and is never stored.
+ *   - CLOSE, else DELAYED_CLOSE, read before the 20:00 rollover, is the
+ *     previous trading day's close and is stored under that day, whatever
+ *     the time (before the open, during the session, after the close). This
+ *     also replaces the previous day's last intraday mark with its close.
+ *   - A close read at or after 20:00 (reachable only with an explicit past
+ *     `asOfDate`; the live-write gate stops a run for today) is today's.
+ *
+ * A foreign listing keeps the old rule (`tickPriorityFor`, stamped today):
+ * its exchange closes on its own clock, and a KRX close read after the US
+ * close does describe the Eastern day it is stamped with.
+ */
+export function datedSnapshotPrices(
+  ticks: ReadonlyMap<number, { value?: number | null } | undefined>,
+  ctx: { today: string; nowEt: string; usdListing: boolean },
+): DatedSnapshotPrice[] {
+  const first = (order: Array<{ tick: number; label: string }>) => {
+    for (const { tick, label } of order) {
+      const v = ticks.get(tick)?.value;
+      if (v != null && v > 0) return { price: v, tick: label };
+    }
+    return null;
+  };
+
+  if (!ctx.usdListing) {
+    const hit = first(tickPriorityFor(ctx.nowEt));
+    return hit ? [{ date: ctx.today, ...hit }] : [];
+  }
+
+  const out: DatedSnapshotPrice[] = [];
+  const close = first([
+    { tick: IBApiTickType.CLOSE, label: "CLOSE" },
+    { tick: IBApiTickType.DELAYED_CLOSE, label: "DELAYED_CLOSE" },
+  ]);
+  if (close) {
+    const closeDate =
+      ctx.nowEt < TRADE_DATE_ROLLOVER_ET ? previousTradingDay(ctx.today) : ctx.today;
+    out.push({ date: closeDate, ...close });
+  }
+  if (inRegularSessionET(ctx.today, ctx.nowEt)) {
+    const session = first([
+      { tick: IBApiTickType.LAST, label: "LAST" },
+      { tick: IBApiTickType.DELAYED_LAST, label: "DELAYED_LAST" },
+    ]);
+    // Never two figures for one date: today's session price wins over a
+    // close dated today (only possible with an explicit past asOfDate).
+    if (session) {
+      const i = out.findIndex((w) => w.date === ctx.today);
+      if (i >= 0) out.splice(i, 1);
+      out.push({ date: ctx.today, ...session });
+    }
+  }
+  return out;
 }
 
 /** Max concurrent snapshot requests — well under IB's ~100 market data line limit. */
@@ -118,9 +199,9 @@ export async function fetchSnapshotPrices(
   setMarketDataTypeCounted(api, MarketDataType.DELAYED_FROZEN);
 
   // Computed ONCE per run (not per security) — the whole batch shares the
-  // same instant's RTH/outside-RTH regime: the start clock reading, so an
-  // injected clock drives the tick priority too.
-  const tickPriority = tickPriorityFor(options?.nowEt ?? nowET(startedAt));
+  // same instant's session regime: the start clock reading, so an injected
+  // clock drives the tick choice and the dating too.
+  const runNowEt = options?.nowEt ?? nowET(startedAt);
 
   let securities: SecurityRow[];
   if (options?.securityIds?.length) {
@@ -218,28 +299,26 @@ export async function fetchSnapshotPrices(
           ),
         ]);
 
-        // Extract price using priority chain
-        let price: number | null = null;
-        let tickLabel = "";
-
-        for (const { tick, label } of tickPriority) {
-          const entry = snapshot.get(tick);
-          if (entry?.value != null && entry.value > 0) {
-            price = entry.value;
-            tickLabel = label;
-            break;
-          }
-        }
+        // Which prices to store, and under which dates (datedSnapshotPrices).
+        const writes = datedSnapshotPrices(snapshot, {
+          today,
+          nowEt: runNowEt,
+          usdListing: currency === "USD",
+        });
+        // The result reports today's price when there is one, else the close.
+        const primary = writes.find((w) => w.date === today) ?? writes[0] ?? null;
+        const price = primary?.price ?? null;
 
         const result: SnapshotPriceResult = {
           symbol: sec.symbol,
           securityId: sec.id,
           price,
-          tickType: tickLabel || "NONE",
+          tickType: primary?.tick ?? "NONE",
+          priceDate: primary?.date ?? null,
         };
 
-        if (price !== null) {
-          pendingWrites.push({ securityId: sec.id, date: today, price });
+        for (const w of writes) {
+          pendingWrites.push({ securityId: sec.id, date: w.date, price: w.price });
         }
 
         doneCount++;
@@ -251,9 +330,15 @@ export async function fetchSnapshotPrices(
           result: {
             symbol: sec.symbol,
             securityId: sec.id,
-            barsInserted: price !== null ? 1 : 0,
+            barsInserted: writes.length,
             barsSkipped: 0,
-            dateRange: price !== null ? { from: today, to: today } : null,
+            dateRange:
+              writes.length > 0
+                ? {
+                    from: writes.reduce((m, w) => (w.date < m ? w.date : m), writes[0].date),
+                    to: writes.reduce((m, w) => (w.date > m ? w.date : m), writes[0].date),
+                  }
+                : null,
           },
         });
 

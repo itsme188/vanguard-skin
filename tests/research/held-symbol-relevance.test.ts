@@ -10,7 +10,7 @@ function makeDb(): Database.Database {
   db.exec(`
     CREATE TABLE securities (
       id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, name TEXT, security_type TEXT,
-      underlying_symbol TEXT, expiration_date TEXT
+      underlying_symbol TEXT, expiration_date TEXT, maturity_date TEXT
     );
     CREATE TABLE holdings (
       id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, security_id INTEGER NOT NULL,
@@ -122,7 +122,7 @@ describe("held-symbol-relevance", () => {
       db.exec(`
         CREATE TABLE securities (
           id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, name TEXT, security_type TEXT,
-          underlying_symbol TEXT, expiration_date TEXT
+          underlying_symbol TEXT, expiration_date TEXT, maturity_date TEXT
         );
         CREATE TABLE holdings (
           id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, security_id INTEGER NOT NULL,

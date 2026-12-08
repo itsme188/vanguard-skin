@@ -82,7 +82,7 @@ function makeDb(): Database.Database {
       name TEXT,
       security_type TEXT,
       underlying_symbol TEXT,
-      expiration_date TEXT
+      expiration_date TEXT, maturity_date TEXT
     );
     CREATE TABLE holdings (
       id INTEGER PRIMARY KEY,

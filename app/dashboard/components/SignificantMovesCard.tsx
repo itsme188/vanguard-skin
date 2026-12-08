@@ -25,7 +25,7 @@ import type Database from "better-sqlite3";
 import { db } from "@/lib/db";
 import {
   type AnomalyFlag,
-  CURRENT_BOOK_SQL,
+  currentBookSql,
   computeAnomalies,
   isMoverSecurityType,
   latestCompletedSession,
@@ -139,7 +139,7 @@ export function loadCoverage(
        LEFT JOIN prices p_prior ON p_prior.security_id = s.id AND p_prior.date = ?
        WHERE h.account_id IN (${placeholders})
          AND UPPER(s.symbol) != 'SPY'
-         AND ${CURRENT_BOOK_SQL}`,
+         AND ${currentBookSql()}`,
     )
     .all(pair.latest, pair.prior, ...accountIds) as {
     security_id: number;

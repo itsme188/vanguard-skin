@@ -4,7 +4,8 @@ import { SecType, OptionType } from "@stoqey/ib";
 import type { Position } from "@stoqey/ib/dist/api-next";
 import type { AccountUpdate } from "@stoqey/ib/dist/api-next/account/account-update";
 import { getIbApi } from "./client";
-import { todayET } from "../calendar/date-utils";
+import { nowET, todayET } from "../calendar/date-utils";
+import { inRegularSessionET } from "../calendar/market-session";
 import { liveWriteSkipReason, type LiveWriteSkipReason } from "../calendar/live-write-gate";
 import { upsertSecurity } from "../mutations/securities";
 import { removeStaleSameDayTwsHoldings } from "../mutations/same-day-tws-holdings";
@@ -242,6 +243,15 @@ export async function syncPortfolio(
   // Checked here and again right before the write transaction below.
   let skippedReason: LiveWriteSkipReason | null = liveWriteSkipReason(today, startedAt);
 
+  // A broker mark is today's price only inside today's regular session
+  // (2026-12-08). Before the open and after the close the portfolio mark is
+  // a stale or extended-hours figure, and storing it under today is how TWS
+  // rows came to show the previous session's close. Outside the session the
+  // last in-session row stands for today; the snapshot step stores the
+  // official close under its own session (lib/tws/snapshot.ts,
+  // datedSnapshotPrices). A foreign listing keeps the old rule, as there.
+  const marksAreToday = inRegularSessionET(today, nowET(startedAt));
+
   const accountCode = options?.ibkrAccountCode ?? IBKR_PERSONAL_ACCOUNT;
 
   // Phase 1: Fetch positions + account values + market prices in one call
@@ -368,7 +378,7 @@ export async function syncPortfolio(
       syncedSecurityIds.push(securityId);
 
       // Collect market prices from getAccountUpdates() (not available from getPositions)
-      if (pos.marketPrice != null && pos.marketPrice > 0) {
+      if (pos.marketPrice != null && pos.marketPrice > 0 && (marksAreToday || currency !== "USD")) {
         priceMap.set(securityId, pos.marketPrice);
       }
 

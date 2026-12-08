@@ -157,6 +157,11 @@ export function computeDailyValuations(db: Database.Database): DailyValuationRes
          AND LOWER(COALESCE(s.security_type, '')) = 'bond'
          AND h.quantity != 0
          AND h.as_of_date = ?
+         -- Stop at maturity: from the maturity day on, the redemption cash
+         -- is in the account, so carrying the bond too would count it twice.
+         -- (Statement rows of a matured bond are kept as history since
+         -- 2026-12-08; before that the purge deleted them.)
+         AND (s.maturity_date IS NULL OR date(s.maturity_date) > date(?))
        GROUP BY h.security_id`
     );
 
@@ -211,10 +216,9 @@ export function computeDailyValuations(db: Database.Database): DailyValuationRes
         // double-count a bond around a mid-month sale.
         //
         // If the latest statement snapshot holds no bonds, nothing is
-        // carried (bonds sold). A bond that matures mid-window keeps being
-        // carried until its price goes stale (PRICE_STALENESS_DAYS), at
-        // which point it stops contributing value — acceptable, and it
-        // shows up as degraded data_quality in the meantime.
+        // carried (bonds sold). A bond that matures mid-window stops being
+        // carried on its maturity day (2026-12-08; it used to ride on until
+        // its price went stale).
         const hasPlaidRow = snapshotRows.some((h) => isPlaidSourcedHolding(h.source_key));
         const hasOwnBondRow = snapshotRows.some(
           (h) => h.security_type?.toLowerCase() === "bond"
@@ -225,7 +229,8 @@ export function computeDailyValuations(db: Database.Database): DailyValuationRes
             const ownSecurityIds = new Set(snapshotRows.map((h) => h.security_id));
             for (const bond of getStatementBonds.all(
               account.account_id,
-              resolvedStatementDate
+              resolvedStatementDate,
+              date
             ) as HoldingRow[]) {
               // The day's own row always wins on collision.
               if (!ownSecurityIds.has(bond.security_id)) holdings.push(bond);

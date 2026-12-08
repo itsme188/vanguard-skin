@@ -83,7 +83,7 @@ function makeDb() {
     );
     CREATE TABLE securities (
       id INTEGER PRIMARY KEY, symbol TEXT NOT NULL UNIQUE, name TEXT,
-      security_type TEXT, underlying_symbol TEXT, expiration_date TEXT
+      security_type TEXT, underlying_symbol TEXT, expiration_date TEXT, maturity_date TEXT
     );
     CREATE TABLE holdings (
       id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, security_id INTEGER NOT NULL,

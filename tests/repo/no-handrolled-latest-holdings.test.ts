@@ -602,7 +602,7 @@ const ALLOWLIST: AllowlistEntry[] = [
     file: "lib/queries/analysis.ts",
     anchor: "MAX(h.as_of_date) AS latest_date\n        FROM latest_holdings h",
     justification:
-      "getAnalysisDataCoverage's holdingsRow query — MAX(h.as_of_date) aggregates over the latest_holdings CTE, which is itself built by LATEST_HOLDINGS_CTE calling latestHoldingsPredicate({keyBy:'account_security'}); this is a freshness stat over already-filtered rows (FROM latest_holdings, not FROM holdings), not a second filter.",
+      "getAnalysisDataCoverage's holdingsRow query — MAX(h.as_of_date) aggregates over the latest_holdings CTE, which is itself built by latestHoldingsCte() calling latestHoldingsPredicate({keyBy:'account_security'}); this is a freshness stat over already-filtered rows (FROM latest_holdings, not FROM holdings), not a second filter.",
   },
   {
     file: "lib/queries/data-health.ts",

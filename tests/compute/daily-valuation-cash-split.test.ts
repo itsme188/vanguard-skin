@@ -212,6 +212,40 @@ describe("daily valuation — cash/holdings split normalization", () => {
     expect(vals["2026-08-04"].cash_balance).toBe(1_000);
   });
 
+  // 2026-12-08: statement bond rows are no longer purged after maturity
+  // (purgeMaturedBondHoldings keeps them as history), so the carry itself
+  // must stop at maturity. From the maturity day on, the redemption cash is
+  // in the account; carrying the bill as well would count it twice.
+  it("stops carrying a statement bond from its maturity day on", () => {
+    const aapl = seedSecurity(db, "AAPL", "stock", "US Large Cap Equity");
+    const bill = seedSecurity(db, "TBILL", "bond", "US Treasury");
+    db.prepare("UPDATE securities SET maturity_date = ? WHERE id = ?").run("2026-08-04", bill);
+
+    seedHolding(db, ACCOUNT_ID, aapl, 100, "2026-07-31", "canonical:hold:TAX:AAPL:2026-07-31");
+    seedHolding(db, ACCOUNT_ID, bill, 100_000, "2026-07-31", "canonical:hold:TAX:TBILL:2026-07-31");
+    for (const d of ["2026-08-03", "2026-08-04", "2026-08-05"]) {
+      seedHolding(db, ACCOUNT_ID, aapl, 100, d, `plaid:1:1:${d}`);
+    }
+    for (const d of ["2026-07-31", "2026-08-03", "2026-08-04", "2026-08-05"]) {
+      seedPrice(db, aapl, d, 150);
+      seedPrice(db, bill, d, 99);
+    }
+    seedSnapshot(db, ACCOUNT_ID, "2026-07-31", 115_000, "statement");
+
+    computeDailyValuations(db);
+    const vals = valuationsByDate(db, ACCOUNT_ID);
+
+    // The statement day itself still holds the bill.
+    expect(vals["2026-07-31"].holdings_value).toBe(114_000);
+    // Before maturity: carried.
+    expect(vals["2026-08-03"].holdings_value).toBe(114_000);
+    expect(vals["2026-08-03"].holdings_count).toBe(2);
+    // Maturity day and after: not carried.
+    expect(vals["2026-08-04"].holdings_value).toBe(15_000);
+    expect(vals["2026-08-04"].holdings_count).toBe(1);
+    expect(vals["2026-08-05"].holdings_value).toBe(15_000);
+  });
+
   it("keeps cash positive when a Plaid ANCHOR day also carries a bond (the daily production shape)", () => {
     // The shape that actually ships: Plaid writes a monthly_snapshots anchor
     // on every sync (lib/plaid/refresh.ts), so on a carry day the residual is

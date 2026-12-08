@@ -59,6 +59,12 @@ export interface SnapshotPriceResult {
   securityId: number;
   price: number | null;
   tickType: string; // which tick provided the price (e.g., "LAST", "CLOSE")
+  /**
+   * The date `price` was stored under: today for a session price, the
+   * previous trading day for a close read before the 20:00 rollover
+   * (lib/tws/snapshot.ts, 2026-12-08). Null when nothing was stored.
+   */
+  priceDate?: string | null;
   error?: string;
 }
 

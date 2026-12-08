@@ -243,10 +243,14 @@ export interface ComputeAnomaliesOptions {
  * The holdings filter for both universes: the current book, long AND short
  * (the newest row per account and security, quantity not zero; owner ruling
  * 2026-10-26). The card's coverage query uses the same predicate
- * (`CURRENT_BOOK_SQL` is exported for it), so "Evaluated N of M" counts the
- * positions this function actually looked at.
+ * (`currentBookSql` is exported for it), so "Evaluated N of M" counts the
+ * positions this function actually looked at. A function, not a constant:
+ * the predicate reads the Eastern today (matured bonds), so it must be built
+ * per query, never once at module load.
  */
-export const CURRENT_BOOK_SQL = latestHoldingsPredicate({ includeShorts: true });
+export function currentBookSql(): string {
+  return latestHoldingsPredicate({ includeShorts: true });
+}
 
 /**
  * Compute anomaly flags for held securities.
@@ -374,7 +378,7 @@ export function computeAnomalies(
                ON sb.security_id = s.id AND sb.lookback_days = ${BETA_LOOKBACK_DAYS}
         WHERE h.account_id IN (${placeholders})
           AND UPPER(s.symbol) != 'SPY'
-          AND ${CURRENT_BOOK_SQL}
+          AND ${currentBookSql()}
         GROUP BY s.id`
     )
     .all(latest, prior, ...accountIds) as HeldSecurityRow[];

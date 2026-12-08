@@ -179,7 +179,10 @@ export interface AnalysisDataCoverage {
 // reconcilers' quantity-0 tombstone rows (quantity != 0 in the predicate),
 // so per-(account, security) no longer needs the account-date wash.
 
-const LATEST_HOLDINGS_CTE = `
+// A function, not a constant: latestHoldingsPredicate reads the Eastern today
+// (matured bonds, 2026-12-08), so the CTE is built per query, never frozen at
+// module load.
+const latestHoldingsCte = (): string => `
   latest_holdings AS (
     SELECT h.*
     FROM holdings h
@@ -484,7 +487,7 @@ export function getAllocationByDimension(
   // computePortfolioGreeks, which SQL can't express.
   const rows = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE}
+      `WITH ${latestHoldingsCte()}
       SELECT
         ${groupExpr} AS group_name,
         h.account_id,
@@ -626,7 +629,7 @@ function getSectorAllocationWithLookThrough(
 
   const rows = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE}
+      `WITH ${latestHoldingsCte()}
       SELECT
         h.account_id,
         s.id AS security_id,
@@ -968,7 +971,7 @@ export function getAnalysisDataCoverage(
   // the shared predicate while the sums and the freshness date stay in SQL.
   const holdingRows = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE}
+      `WITH ${latestHoldingsCte()}
       SELECT
         h.account_id,
         s.security_type,
@@ -1129,7 +1132,7 @@ export function getFactorHeatmap(
   // so we SUM market values and deduplicate to avoid duplicate React keys.
   const rows = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE}
+      `WITH ${latestHoldingsCte()}
       SELECT
         s.symbol,
         s.name,
@@ -1222,7 +1225,7 @@ export function getFactorCoverage(
 
   const row = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE}
+      `WITH ${latestHoldingsCte()}
       SELECT
         COUNT(DISTINCT s.id) AS total,
         COUNT(DISTINCT CASE WHEN sf.security_id IS NOT NULL OR sf_u.security_id IS NOT NULL THEN s.id END) AS with_factors
@@ -1240,7 +1243,7 @@ export function getFactorCoverage(
   // they have no direct factor row.
   const bySource = db
     .prepare(
-      `WITH ${LATEST_HOLDINGS_CTE},
+      `WITH ${latestHoldingsCte()},
          scoped_security_sources AS (
            SELECT DISTINCT
              s.id AS security_id,

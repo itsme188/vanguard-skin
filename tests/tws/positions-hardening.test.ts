@@ -163,7 +163,7 @@ describe("syncPortfolio — tombstone-supersession + price bumps (reconciler-har
   // same stamp lib/tws/snapshot.ts uses, never the UTC day that has not
   // started. (From 20:00 Eastern nothing dated is written at all, plan
   // 2026-11-27 D6; tests/tws/closed-market-day-writers.test.ts pins that.)
-  it("an evening sync (19:30 Eastern, UTC already tomorrow) stamps holdings, prices and the account snapshot with the Eastern day", async () => {
+  it("an evening sync (19:30 Eastern, UTC already tomorrow) stamps holdings and the account snapshot with the Eastern day, and stores no mark", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-08T00:30:00Z"));
     try {
@@ -182,8 +182,10 @@ describe("syncPortfolio — tombstone-supersession + price bumps (reconciler-har
         .prepare("SELECT DISTINCT as_of_date AS d FROM holdings WHERE account_id = ? AND quantity != 0")
         .all(acctId) as Array<{ d: string }>;
       expect(holdingDays).toEqual([{ d: "2026-12-07" }]);
+      // 19:30 is after the close: the broker mark is not stored under the
+      // day at all (2026-12-08; the snapshot step stores the official close).
       const priceDays = db.prepare("SELECT DISTINCT date AS d FROM prices").all() as Array<{ d: string }>;
-      expect(priceDays).toEqual([{ d: "2026-12-07" }]);
+      expect(priceDays).toEqual([]);
       const snapshotDays = db
         .prepare("SELECT DISTINCT month_end_date AS d FROM monthly_snapshots WHERE account_id = ?")
         .all(acctId) as Array<{ d: string }>;

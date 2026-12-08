@@ -86,10 +86,13 @@ describe("syncPortfolio on a closed market day", () => {
     mockApi = { getAccountUpdates: vi.fn() };
   });
 
+  // 11:00 Eastern on the trading day (EDT from 2026-03-08): inside the
+  // session, where a broker mark is stored under the day (2026-12-08 rule).
+  const IN_SESSION = () => new Date("2026-03-13T15:00:00Z");
   async function sync(asOfDate: string, positions = TWO_POSITIONS) {
     mockApi!.getAccountUpdates.mockReturnValue(mockObservable(makeAccountUpdate(positions, 1000, 100)));
     const mod = await import("@/lib/tws/positions");
-    return mod.syncPortfolio(db, { ibkrAccountCode: "U1234567", asOfDate });
+    return mod.syncPortfolio(db, { ibkrAccountCode: "U1234567", asOfDate, clock: IN_SESSION });
   }
 
   function ibkrId(): number {

@@ -85,3 +85,15 @@ export function quoteSessionLabel(now: Date): QuoteSessionLabel {
   if (isMarketClosed(todayET(now))) return "market-closed";
   return quoteSessionLabelWith(now, NYSE_CALENDAR);
 }
+
+/**
+ * Whether an Eastern wall-clock time ("HH:MM") on an open NYSE day falls in
+ * that day's regular session: from 09:30 to before the day's close (16:00, or
+ * the listed early close). Pure; the caller supplies the day and the time, so
+ * a test can pin both. A closed day has no session.
+ */
+export function inRegularSessionET(day: string, clockEt: string): boolean {
+  if (isMarketClosed(day)) return false;
+  return clockEt >= REGULAR_SESSION_OPEN_ET && clockEt < sessionCloseET(day);
+}
+

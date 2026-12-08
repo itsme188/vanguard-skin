@@ -1,3 +1,6 @@
+import { todayET } from "@/lib/calendar/date-utils";
+import { unmaturedSecuritySql } from "@/lib/db/eastern-day-sql";
+
 /**
  * Single source of truth for the "latest holdings" SQL predicate. Two shapes
  * coexist:
@@ -84,9 +87,21 @@ export function latestHoldingsPredicate(opts: LatestHoldingsOptions = {}): strin
   const outerAsOfClause = asOfDate ? `AND h.as_of_date <= '${asOfDate}'` : "";
   const qtyClause = includeShorts ? "h.quantity != 0" : "h.quantity > 0";
 
+  // A bond past its maturity date is not a holding (2026-12-08). Its
+  // statement rows are kept as history (purgeMaturedBondHoldings no longer
+  // deletes them), so until the next statement closes the pair, its last
+  // statement row would otherwise still be the "latest" row. Measured against
+  // the as-of date when given, else the Eastern today; held through the end
+  // of the maturity day itself, as unmaturedSecuritySql says.
+  const maturityDay = asOfDate ?? todayET();
+  const unmaturedClause = `EXISTS (
+        SELECT 1 FROM securities hs
+        WHERE hs.id = h.security_id AND ${unmaturedSecuritySql("hs", maturityDay)}
+      )`;
+
   return `h.as_of_date = (
         SELECT MAX(h2.as_of_date) FROM holdings h2
         ${innerKey}
         ${innerAsOfClause}
-      ) ${outerAsOfClause} AND ${qtyClause} ${accountFilter}`;
+      ) ${outerAsOfClause} AND ${unmaturedClause} AND ${qtyClause} ${accountFilter}`;
 }
