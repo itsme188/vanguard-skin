@@ -1,50 +1,81 @@
-**Waiting on:** USER: (1) on the next trading day (2026-11-27) check that the 07:30 Plaid line reads `OK`, `dating=2` and the expected session (`~/Library/Logs` Plaid sync log or the Accounts sync message); (2) sign in once and look at Today, Accounts and Analysis (after the live repair they were checked through their readers only). CLAUDE (next session): regenerate the stored Analysis narratives, which read as drifted after the repair (owner-approved in plan v4 section E, about 20 paid calls). Carried over: the open `decision` records in the register (`npm run inbox`).
+**Waiting on:** CLAUDE (next session): TODO item "2026-12-08 TWS price dating" (d), the live check. Read the first in-session TWS or Web API rows after the 2026-12-10 deploy and the next morning's pre-open rows: a TWS row dated today is a live mark; a close is dated on the session it describes; a Web API contract IBKR marks "C" is dated on the previous trading day. Then (f), a read-only Web API probe of the "C" marker between 16:00 and 20:00 Eastern on a trading day. Carried over: the open `decision` records in the register (`npm run inbox`). No new question for the user.
 
 # Session Handoff — for Codex review
 
 > Rolling file, overwritten at each session close. Past handoffs: `git log -p docs/HANDOFF.md`.
 
-Session: 2026-11-26, Plaid session dating: plan v4, build, landing, deploy and the live history repair. Agents: Claude (Opus 5.5 as controller, planner and reviewer; Opus 5.5 subagents built the units with one owner per file). Codex reviewed plan v4 read-only (round 4, REVISE folded).
+Session: 2026-12-08 to 2026-12-10. November statement import, then prices dated by the session they describe, the matured-bond purge, and two live repairs. Agent: Claude (Opus 5.5), working directly in one worktree.
 
 ## 1. Goal and files changed
 
-Goal: a Plaid read taken before the open describes the previous trading session, but every row it wrote was dated on the run day, so Vanguard history ran one session late (risk figures correlated with the prior day's market, trades appeared a day late). Fix the dating going forward and repair the stored history.
+Goals:
 
-Landed on `main` as `0ddf0925` (fast-forward), deployed the same evening:
+1. Import the November 2026 statements (both Vanguard PDFs and the IBKR activity CSV) with the import skill. Done 2026-12-08: zero delta on every account. The canonical CSVs and the gate report are in the gitignored statement folder. This was a data import, so it made no code change.
+2. Fix two bugs found during the import:
+   - TWS price rows sat one session behind, because IBKR's CLOSE tick holds the previous session's close until about 20:15 Eastern.
+   - The matured-bond purge deleted statement-sourced holdings rows.
+3. Extend the dating rule to the remaining writers: the streaming Save and the two IBKR Web API writers.
 
-- Rule and settings: `lib/plaid/session-dating.ts` (new: store window 07:30 to 09:30 Eastern on trading days, `plaidSessionDate`, the dating boundary settings, fresh / legacy / mixed / repaired states, repeat-read check).
-- Sync: `lib/plaid/refresh.ts`, `lib/plaid/map-holdings.ts`, `app/api/cron/plaid-sync/route.ts`, `app/api/plaid/sync/route.ts` (now `{success, data}`), `scripts/run-plaid-sync.sh`; sync words in `lib/ui/plaid-sync-message.ts` (new), `app/dashboard/components/PlaidSyncButton.tsx`, `PlaidSection.tsx`, `app/dashboard/plaid-link/page.tsx`.
-- Readers: `lib/db/live-sources.ts` (`currentValueLiveSnapshotSql`, TWS only), `lib/queries/dashboard.ts`, `lib/queries/account-cash-line.ts`, `lib/queries/data-confidence.ts`, `app/dashboard/today/page.tsx` and `basis-labels.ts` (per-account caption), `lib/queries/positions-freshness.ts`, `lib/queries/analysis-trust-state.ts`, `lib/ui/positions-freshness-label.ts`, `TrustStrip.tsx`, `TrustStripDrawer.tsx`.
-- Risk: `lib/compute/flow-adjusted.ts` (go-live dates), `lib/compute/risk.ts` (dated fold intervals), `lib/compute/factors.ts`, `lib/compute/period-attribution.ts` (beta regression only).
-- Repair and audit: `lib/repair/plaid-session-dating-plan.ts`, `lib/repair/plaid-session-dating-audit.ts`, `scripts/repair-plaid-session-dating.ts`, `scripts/audit-plaid-session-dating.ts`; sandbox-only `scripts/sandbox-plaid-fake-sync.ts`.
-- Tests: 19 new files, 21 existing files updated (synthetic fixtures only).
-- Docs: `CLAUDE.md` (the Plaid rule), `docs/DECISIONS.md` (2026-11-26 entry), `docs/plans/TODO.md` (X3, A1 and follow-ups), this file.
+Landed on `main` by fast-forward, under the integration lock:
+
+- **`bdddc821`** (deployed 2026-12-08/09):
+  - `lib/tws/snapshot.ts`: `datedSnapshotPrices`, the dating rule.
+  - `lib/tws/positions.ts`: the broker mark is stored only inside the session.
+  - `lib/tws/types.ts`, `lib/calendar/market-session.ts`.
+  - `lib/mutations/matured-bonds.ts`: never deletes a statement row.
+  - `lib/queries/latest-holdings.ts`: leaves out a matured security with `unmaturedSecuritySql`, and is built per call.
+  - Callers of the predicate: `lib/compute/daily-valuation.ts` (the statement-bond carry stops on the maturity day), `lib/queries/analysis.ts`, `lib/digest/anomalies.ts`, `app/dashboard/components/SignificantMovesCard.tsx`.
+- **`50851efa`**: docs only. The 23x5 premise check: a read-only TWS probe on its own client id found the CLOSE tick still holds the previous session's close between 16:00 and 20:00.
+- **`e6041bff`**: repair scripts.
+  - `lib/repair/tws-price-session-lag.ts` and `scripts/repair-tws-price-session-lag.ts`.
+  - `lib/repair/matured-bond-statement-rows.ts` and `scripts/repair-matured-bond-statement-rows.ts`.
+  - Both take `REPAIR_DB_PATH` or `--db`, and do a dry run unless given `--apply`.
+- **`1bf62661`** (deployed 2026-12-10):
+  - `lib/ibkr/quote-dating.ts` (new): `datedWebApiLastPrice` and `webApiMarkIsToday`.
+  - `lib/ibkr/market-data.ts`: the parser keeps IBKR's "C"/"H" marker on field 31 as `lastMarker`.
+  - `lib/ibkr/refresh.ts`: the quote writer and the holdings writer's mark.
+  - `lib/tws/streaming.ts`: the Save goes through `datedSnapshotPrices` and no longer stores the bid as a price.
+- **Tests:** new files `tests/ibkr/quote-dating.test.ts`, `tests/tws/streaming-session-dating.test.ts`, `tests/repair/*`, `tests/repo/latest-holdings-built-per-call.test.ts` and `tests/mutations/matured-bonds.test.ts`, plus updated callers. All fixtures are synthetic. Ten older IBKR/TWS tests ran on the real clock and now inject a mid-session clock.
+- **Docs:** `CLAUDE.md` (the "A TWS price is dated by the session it describes" rule; the matured-bond rule), `docs/DECISIONS.md` (2026-12-08 and 2026-12-09 entries), `docs/plans/TODO.md`, and this file.
 
 No migration, no schema change, no new dependency, no Worker change.
 
 ## 2. Checks run and results
 
-- `bash scripts/verify.sh full --base main`: passed on `0ddf0925` in the worktree (1,894 files, 23,455 tests, 0 failed), before and after `main` moved; type check and `next build` clean.
-- Rehearsal on a backup copy: dry run with no blocking case, apply, all seven audit gates pass, every repaired zero row in place; sandbox browser pass on the repaired copy (Today, Accounts, Analysis); the fake-sync script's four outcomes plus the after-open and closed-day skips.
-- Deploy: `npm run deploy` from `0ddf0925`, notarized, bundle gate ok, build id matches on both sides, codesign verified, fresh listener on :3099.
-- Live window (owner go-ahead "get all the way to live"): app quit; the live dry run matched the rehearsal's plan exactly (no difference, no blocking case, no tax-input change); apply passed its own proof and `integrity_check`; audit gates G1 to G7 and the closure check all PASS against the pre-apply backup; the Today caption, freshness and trust-strip readers report the repaired state. Not done: a signed-in browser look (the app needs the owner's password).
+- **Full suite**, `bash scripts/verify.sh full --base main` on `1bf62661`:
+  - Worktree: passed, 1,907 files and 23,620 tests.
+  - Main checkout, same commit: passed, 23,622 tests. Its evidence is stored separately.
+- **Type check:** clean outside the generated `.next` types.
+- **Deploy**, `npm run deploy` from `1bf62661` on 2026-12-10:
+  - Notarized; the bundle check passed; the build id matches on both sides; codesign verified.
+  - A fresh listener started on :3099, and its login page answered.
+  - `server.log` shows a clean start at 10:26 Eastern.
+- **Live repairs** (the owner said yes to each; both rehearsed on a backup copy first, then run against live):
+  - TWS rows that equalled the previous session's bar close were replaced with their own day's bar close, and daily valuations were recomputed. Every snapshot-anchor total was unchanged.
+  - The statement rows of two matured bills were restored under their original keys and batches.
+  - The counts are in the gitignored `docs/private/2026-12-09-repair-rehearsal-tws-prices-matured-bills.md`.
+- **Not done:** a browser check of the new writers. The streaming Save needs a live TWS stream, and the rule depends on the time of day. The real check is item (d) above.
 
-## 3. Open concerns, rejected approaches, user decisions
+## 3. Open concerns, rejected approaches, decisions
 
-- Owner rulings (2026-11-26): move the pre-open books and drop the four listed special cases; shift each fund price one session; defer U5 (statement-import zero rows). Planner decisions are listed in the `docs/DECISIONS.md` entry.
-- Two idle SQLite helper processes from Claude sessions held the live database open; the apply refuses while anything does, so both were stopped by PID after checking no session was running a turn. Recorded in auto-memory.
-- At the owner's request the three rehearsal databases were copied to the main checkout's gitignored `data/plaid-session-dating-rehearsal/` under distinct names (an exception to the rule against database copies under `data/`; the live `data/vanguard.db` was not touched).
-- Period attribution's alpha carries the go-live step for any period containing it (by design: only the beta regression drops that session).
-- Follow-ups in TODO (A1): the benchmark comparison card is not flow-adjusted; Plaid's quantity on two taxable funds differs from the statement at every month-end (OPEN-4 evidence); the Accounts cash note still says "live-snapshot" for a Vanguard account.
-- OPEN-7: after an undo or restore of a Plaid-era Vanguard statement batch, run the audit's `--check-repair-closures` (and the repair's `--remint-closures` if a zero is missing).
+- **A Web API "C" read after the close is skipped, not stored.** The TWS close-tick roll time was checked live; the Web API's was never checked, and a wrong date is worse than a missing row. This only matters for a manual evening Web API refresh, because the timer runs 09:30-16:00. TODO (f) is the probe that would settle it.
+- **Foreign listings keep `tickPriorityFor`, stamped today.** The session rule applies only to US-dollar listings. An option counts as US-dollar in the Web API writers.
+- **Rejected: stamping a CLOSE tick "today" before 20:00.** That was the bug. Also rejected: deleting matured-bond rows to hide them; the reader leaves them out instead.
+- **The streaming Save count can now be two rows for one security** (yesterday's close and today's last). The button's wording still fits; there was no UI change.
+- **Still open from the 2026-11-27 work:** TODO T7.3, a weekday evening with TWS connected after 20:30.
 
 ## 4. Uncommitted changes and live-process state
 
-- `main` == `origin/main` after this handoff commit; no uncommitted changes in either checkout.
-- Installed app: build of `0ddf0925`, running on :3099 against the repaired live database (dating version 2).
-- Worktrees: `.claude/worktrees/session-start-8163ca` (branch `plaid-session-dating`, fully merged; its gitignored private files were copied to the main checkout, so it can be removed) and `../vanguard-skin-qa-fix` (detached, the nightly fixer's).
-- No dev server or sandbox running; no locks held. Open PRs are the nightly QA ones (none from this session).
+- **Uncommitted changes:** none after this handoff commit. `main` == `origin/main`.
+- **Live app:** the installed app is built from `1bf62661`, running on :3099.
+- **Worktrees** (left for the user to decide):
+  - `.claude/worktrees/november-statements-upload-6aa172` (this session; its branch is fully on `main`).
+  - `.claude/worktrees/ibkr-23x5-audit-9bab1b`.
+  - `.claude/worktrees/session-start-8163ca` (`plaid-session-dating`).
+  - `../vanguard-skin-qa-fix` (detached).
+- **No dev servers** were left running by this session.
+- **Open QA PRs:** #192-#201 (and older) await review; none is from this session.
 
-## 5. Agent identity and session link
+## 5. Agent and session
 
-Claude (Opus 5.5) in the Claude desktop app, Code tab, local session in worktree `session-start-8163ca`; no claude.ai session link for this session.
+Claude Code (Opus 5.5) in the desktop app. Local session `ccf4a095-2a51-4889-a450-4c6885fef1b4`; no claude.ai/code link (a local session).
