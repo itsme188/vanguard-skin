@@ -3,9 +3,10 @@ import { MarketDataType, SecType, IBApiTickType } from "@stoqey/ib";
 import type { Subscription } from "rxjs";
 import { getIbApi } from "./client";
 import { setMarketDataTypeCounted } from "./market-data-type";
-import { todayET } from "@/lib/calendar/date-utils";
+import { todayET, nowET } from "@/lib/calendar/date-utils";
 import { liveWriteSkipReason, type LiveWriteSkipReason } from "@/lib/calendar/live-write-gate";
 import { mapSecurityType } from "./security-type-map";
+import { datedSnapshotPrices } from "./snapshot";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
 import { bumpIfPricesAffectSyntheticCloses } from "@/lib/compute/tax-convention";
 
@@ -22,6 +23,12 @@ export interface LiveQuote {
   changePercent: number | null;
   volume: number | null;
   timestamp: number;         // epoch ms
+  /**
+   * A US-dollar listing (every option counts as one), for the Save's dating
+   * rule (`datedSnapshotPrices`). Absent means US dollars, the stream's
+   * default currency.
+   */
+  usdListing?: boolean;
 }
 
 interface StreamingState {
@@ -191,7 +198,10 @@ export function startStreaming(
       : { symbol: sec.symbol, secType, exchange: "SMART", currency };
 
     // Initialize cache entry
-    if (!state.cache.has(sec.id)) {
+    const usdListing = currency.toUpperCase() === "USD";
+    const existing = state.cache.get(sec.id);
+    if (existing) existing.usdListing = usdListing;
+    if (!existing) {
       state.cache.set(sec.id, {
         securityId: sec.id,
         symbol: sec.symbol,
@@ -203,6 +213,7 @@ export function startStreaming(
         changePercent: null,
         volume: null,
         timestamp: Date.now(),
+        usdListing,
       });
     }
 
@@ -286,6 +297,15 @@ export function snapshotToDb(
  * (lib/calendar/live-write-gate.ts) is checked at the start and again right
  * before the write transaction. The Save button reports the skip reason to
  * the owner.
+ *
+ * Each price is dated by the session it describes (2026-12-09), through the
+ * snapshot's own rule (`datedSnapshotPrices`, lib/tws/snapshot.ts): the
+ * cached last price is today's only inside today's regular session, and the
+ * cached close (IBKR's previous-session close until about 20:15 Eastern) is
+ * stored under the previous trading day. The bid is never stored: it is a
+ * quote, not a trade. A foreign listing keeps today's stamp. `pricesSaved`
+ * counts the rows written (a security can give two: its close and today's
+ * price).
  */
 export function saveStreamingSnapshot(
   db: Database.Database,
@@ -316,15 +336,24 @@ export function saveStreamingSnapshot(
   const lateSkip = liveWriteSkipReason(today, clock());
   if (lateSkip !== null) return skip(lateSkip);
 
+  const nowEt = nowET(startedAt);
   let count = 0;
   const tx = db.transaction(() => {
     const pairs: { securityId: number; date: string }[] = [];
     for (const [secId, quote] of state.cache) {
-      const price = quote.last ?? quote.bid;
-      if (price != null && price > 0) {
-        upsert.run(secId, today, price);
+      const ticks = new Map<number, { value: number | null }>([
+        [IBApiTickType.LAST, { value: quote.last }],
+        [IBApiTickType.CLOSE, { value: quote.close }],
+      ]);
+      const writes = datedSnapshotPrices(ticks, {
+        today,
+        nowEt,
+        usdListing: quote.usdListing !== false,
+      });
+      for (const w of writes) {
+        upsert.run(secId, w.date, w.price);
         count++;
-        pairs.push({ securityId: secId, date: today });
+        pairs.push({ securityId: secId, date: w.date });
       }
     }
     bumpIfPricesAffectSyntheticCloses(db, pairs);

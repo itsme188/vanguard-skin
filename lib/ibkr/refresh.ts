@@ -10,7 +10,7 @@
 import type Database from "better-sqlite3";
 import { upsertSecurity } from "../mutations/securities";
 import { computeDailyValuations } from "../compute/daily-valuation";
-import { todayET } from "../calendar/date-utils";
+import { todayET, nowET } from "../calendar/date-utils";
 import { liveWriteSkipReason, type LiveWriteSkipReason } from "../calendar/live-write-gate";
 import { upsertFxRate } from "../mutations/fx-rates";
 import { countStatementGradeRowsOnDate } from "../mutations/closed-equity";
@@ -26,6 +26,7 @@ import {
 import { mapPosition, extractLedgerFxRates, type MappedPosition } from "./map-positions";
 import { getLiveSessionToken, type IbkrOAuthConfig } from "./oauth-client";
 import { getMarketDataSnapshot, type ParsedQuote } from "./market-data";
+import { datedWebApiLastPrice, webApiMarkIsToday } from "./quote-dating";
 import { getQuoteCandidateConids, type QuoteCandidate } from "../queries/security-quotes";
 import { getLiveHeldOptionUnderlyings } from "../tws/option-underlyings";
 import { upsertSecurityQuote } from "../mutations/security-quotes";
@@ -137,6 +138,12 @@ export function writeIbkrHoldings(
   // 20:00 Eastern on a trading day, no holdings, price or live-snapshot row is
   // dated that day; security metadata still updates.
   let skippedReason: LiveWriteSkipReason | null = liveWriteSkipReason(today, startedAt);
+  // A position mark is today's price only inside today's regular session
+  // (2026-12-09, the TWS positions rule of 2026-12-08): before the open or
+  // after the close it is a stale or extended-hours figure, and stamping it
+  // with today is how TWS rows came to show the previous session's close.
+  // Holdings and the snapshot are unchanged. See lib/ibkr/quote-dating.ts.
+  const nowEt = nowET(startedAt);
 
   const upsertHolding = db.prepare(
     `INSERT OR REPLACE INTO holdings (account_id, security_id, quantity, cost_basis, as_of_date, source_key) VALUES (?,?,?,?,?,?)`,
@@ -184,7 +191,8 @@ export function writeIbkrHoldings(
       if (skipDated) continue;
       upsertHolding.run(accountId, securityId, m.quantity, m.costBasis, today, `tws-${accountId}-${securityId}-${today}`);
       positionsWritten++;
-      if (m.mktPrice != null && m.mktPrice > 0) {
+      const usdListing = m.securityType === "Option" || (m.currency || "USD").toUpperCase() === "USD";
+      if (m.mktPrice != null && m.mktPrice > 0 && webApiMarkIsToday({ today, nowEt, usdListing })) {
         upsertPrice.run(securityId, today, m.mktPrice);
         pricesWritten++;
         pricePairs.push({ securityId, date: today });
@@ -372,7 +380,8 @@ export interface QuoteRefreshResult {
 /**
  * Fetch IBKR market-data snapshots for held + watchlist securities and cache the
  * IV / historic-vol / 52-week range in `security_quotes`. The snapshot's last
- * price is ALSO written to `prices` (source 'tws') — the "free byproduct" price
+ * price is ALSO written to `prices` (source 'tws'), under the session it
+ * describes (`datedWebApiLastPrice`) — the "free byproduct" price
  * coverage, which uniquely reaches watchlist (non-held) names no other path
  * prices. DI-shaped: `opts.fetchSnapshot` lets tests inject parsed quotes.
  * Best-effort — the caller treats failures as non-fatal (like the TWS path).
@@ -468,6 +477,20 @@ export async function fetchAndStoreQuotes(
   // quote cache below is dated metadata, not a close — it still updates.
   skippedReason ??= liveWriteSkipReason(asOf, clock());
   const writePrices = skippedReason === null;
+  // Which date each last price describes (datedWebApiLastPrice,
+  // lib/ibkr/quote-dating.ts, 2026-12-09): a trade only inside today's
+  // session; IBKR's "C" prior close under the previous trading day, before
+  // the open or during the session; nothing else. Options count as US-dollar
+  // listings, as in the TWS snapshot.
+  const nowEt = nowET(startedAt);
+  const listingOf = db.prepare(
+    "SELECT currency, security_type FROM securities WHERE id = ?",
+  );
+  const usdListingOf = (securityId: number): boolean => {
+    const r = listingOf.get(securityId) as { currency: string | null; security_type: string | null } | undefined;
+    if ((r?.security_type ?? "").toLowerCase() === "option") return true;
+    return (r?.currency && r.currency.trim() ? r.currency : "USD").toUpperCase() === "USD";
+  };
 
   let securitiesUpdated = 0;
   let pricesWritten = 0;
@@ -495,10 +518,12 @@ export async function fetchAndStoreQuotes(
         });
         securitiesUpdated++;
       }
-      if (writePrices && q.last != null && q.last > 0) {
-        upsertPrice.run(securityId, asOf, q.last);
-        pricesWritten++;
-        pricePairs.push({ securityId, date: asOf });
+      if (writePrices) {
+        for (const w of datedWebApiLastPrice(q, { today: asOf, nowEt, usdListing: usdListingOf(securityId) })) {
+          upsertPrice.run(securityId, w.date, w.price);
+          pricesWritten++;
+          pricePairs.push({ securityId, date: w.date });
+        }
       }
     }
     // This function never writes to `holdings` — a bump here is entirely

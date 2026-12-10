@@ -53,6 +53,13 @@ export const SNAPSHOT_FIELD_CODES: string[] = [
 export interface ParsedQuote {
   conid: number | null;
   last: number | null;
+  /**
+   * The marker IBKR put on field 31, kept because it says which session the
+   * price describes (2026-12-09): "C" is the prior close (the contract has
+   * not traded this session), "H" means halted, null/absent is a trade.
+   * Read by `datedWebApiLastPrice` (lib/ibkr/quote-dating.ts).
+   */
+  lastMarker?: LastPriceMarker;
   bid: number | null;
   ask: number | null;
   ivUnderlying: number | null; // annualized fraction (0.24 = 24%)
@@ -91,6 +98,15 @@ function parsePlainNumber(v: unknown): number | null {
  * strip the marker, then apply the same strict numeric parse. Other fields
  * (52wk hi/lo) never carry prefixes and stay on parsePlainNumber.
  */
+export type LastPriceMarker = "C" | "H" | null;
+
+/** The C/H marker on field 31, or null for a plain trade price. */
+function parseLastMarker(v: unknown): LastPriceMarker {
+  if (typeof v !== "string") return null;
+  const m = /^([CH])/.exec(v.trim());
+  return m ? (m[1] as "C" | "H") : null;
+}
+
 function parseLastPrice(v: unknown): number | null {
   if (typeof v === "string") {
     return parsePlainNumber(v.trim().replace(/^[CH]/, ""));
@@ -104,6 +120,7 @@ export function parseSnapshotRow(row: Record<string, unknown>): ParsedQuote {
   return {
     conid,
     last: parseLastPrice(row[SNAPSHOT_FIELDS.LAST]),
+    lastMarker: parseLastMarker(row[SNAPSHOT_FIELDS.LAST]),
     // Probe-verified 2026-07-08: bid/ask (84/86) never carry the C/H prefix
     // that field 31 does — plain numeric parse, no prefix-stripping needed.
     bid: parsePlainNumber(row[SNAPSHOT_FIELDS.BID]),
@@ -167,6 +184,8 @@ function mergeQuote(a: ParsedQuote, b: ParsedQuote): ParsedQuote {
   return {
     conid: a.conid ?? b.conid,
     last: b.last ?? a.last,
+    // The marker travels with the value it describes.
+    lastMarker: b.last != null ? (b.lastMarker ?? null) : (a.lastMarker ?? null),
     bid: b.bid ?? a.bid,
     ask: b.ask ?? a.ask,
     ivUnderlying: b.ivUnderlying ?? a.ivUnderlying,

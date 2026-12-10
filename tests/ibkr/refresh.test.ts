@@ -13,6 +13,11 @@ import type { MappedPosition } from "@/lib/ibkr/map-positions";
 import { getTaxInputGeneration } from "@/lib/compute/tax-convention";
 import { countReconRowsOnDate } from "@/lib/mutations/closed-equity";
 
+// The price writers date a price by the session it describes (2026-12-09,
+// lib/ibkr/quote-dating.ts), so a test about something else pins a clock
+// inside the regular session; the as-of date still sets the day.
+const MIDSESSION = () => new Date("2026-06-08T16:00:00Z");
+
 let db: Database.Database;
 
 beforeEach(() => {
@@ -51,7 +56,7 @@ describe("writeIbkrHoldings", () => {
         cash: 100000,
         positions: [stock("NET", 60, 200, 250), stock("SPY", 100, 400, 500)],
       },
-      { asOfDate: "2026-06-03" },
+      { asOfDate: "2026-06-03", clock: MIDSESSION },
     );
 
     expect(res.positionsWritten).toBe(2);
@@ -84,7 +89,7 @@ describe("writeIbkrHoldings", () => {
     const res = writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 1000, cash: 1000, positions: [stock("CLOSED", 0, 0, 10)] },
-      { asOfDate: "2026-06-03" },
+      { asOfDate: "2026-06-03", clock: MIDSESSION },
     );
     expect(res.positionsWritten).toBe(0);
     const h = db.prepare("SELECT COUNT(*) c FROM holdings WHERE as_of_date='2026-06-03'").get() as { c: number };
@@ -107,7 +112,7 @@ describe("writeIbkrHoldings", () => {
         ],
         fxRates: { KRW: 0.0007 },
       },
-      { asOfDate: "2026-06-03" },
+      { asOfDate: "2026-06-03", clock: MIDSESSION },
     );
     expect(res.positionsWritten).toBe(1);
 
@@ -134,7 +139,7 @@ describe("writeIbkrHoldings", () => {
         ],
         // no fxRates — e.g. ledger fetch failed or lacked the currency
       },
-      { asOfDate: "2026-06-03" },
+      { asOfDate: "2026-06-03", clock: MIDSESSION },
     );
     const count = db.prepare("SELECT COUNT(*) c FROM fx_rates").get() as { c: number };
     expect(count.c).toBe(0);
@@ -144,7 +149,7 @@ describe("writeIbkrHoldings", () => {
     writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 500000, cash: 10000, positions: [stock("NET", 60, 200, 250)] },
-      { asOfDate: "2026-06-03" },
+      { asOfDate: "2026-06-03", clock: MIDSESSION },
     );
     const count = db.prepare("SELECT COUNT(*) c FROM fx_rates").get() as { c: number };
     expect(count.c).toBe(0);
@@ -153,7 +158,7 @@ describe("writeIbkrHoldings", () => {
   it("throws when the DB account is missing", () => {
     db.prepare("DELETE FROM accounts").run();
     expect(() =>
-      writeIbkrHoldings(db, { accountCode: "U1", netLiq: 1, cash: 1, positions: [] }, { asOfDate: "2026-06-03" }),
+      writeIbkrHoldings(db, { accountCode: "U1", netLiq: 1, cash: 1, positions: [] }, { asOfDate: "2026-06-03", clock: MIDSESSION }),
     ).toThrow(/account/i);
   });
 });
@@ -192,7 +197,7 @@ describe("writeIbkrHoldings — tombstone-supersession + price bumps (reconciler
     const res = writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 1000, cash: 500, positions: [stock("NET", 60, 200, 250)] },
-      { asOfDate: "2026-06-15" },
+      { asOfDate: "2026-06-15", clock: MIDSESSION },
     );
 
     expect(res.positionsWritten).toBe(1);
@@ -208,7 +213,7 @@ describe("writeIbkrHoldings — tombstone-supersession + price bumps (reconciler
     writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 1000, cash: 500, positions: [stock("SPY", 10, 400, 420)] },
-      { asOfDate: "2026-06-15" },
+      { asOfDate: "2026-06-15", clock: MIDSESSION },
     );
 
     expect(countReconRowsOnDate(db, acctId, "2026-06-15")).toBe(0);
@@ -225,7 +230,7 @@ describe("writeIbkrHoldings — tombstone-supersession + price bumps (reconciler
     const res = writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 1000, cash: 500, positions: [stock("SPY", 10, 400, 420)] },
-      { asOfDate: "2026-06-15" },
+      { asOfDate: "2026-06-15", clock: MIDSESSION },
     );
 
     expect(res.positionsWritten).toBe(1);
@@ -240,7 +245,7 @@ describe("writeIbkrHoldings — tombstone-supersession + price bumps (reconciler
     const res = writeIbkrHoldings(
       db,
       { accountCode: "U1", netLiq: 1000, cash: 500, positions: [stock("AAPL", 100, 150, 200)] },
-      { asOfDate: "2026-06-15" },
+      { asOfDate: "2026-06-15", clock: MIDSESSION },
     );
 
     expect(res.positionsWritten).toBe(1);
@@ -272,7 +277,7 @@ describe("writeIbkrHoldings — tombstone-supersession + price bumps (reconciler
           cash: 1,
           positions: [stock("NET", 60, 200, 250), stock("BOOM", 424242, 1, 1)],
         },
-        { asOfDate: "2026-06-15" },
+        { asOfDate: "2026-06-15", clock: MIDSESSION },
       ),
     ).toThrow();
 

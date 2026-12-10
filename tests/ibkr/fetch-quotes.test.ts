@@ -7,6 +7,11 @@ import type { ParsedQuote } from "@/lib/ibkr/market-data";
 import type { IbkrOAuthConfig } from "@/lib/ibkr/oauth-client";
 import { getTaxInputGeneration } from "@/lib/compute/tax-convention";
 
+// The price writers date a price by the session it describes (2026-12-09,
+// lib/ibkr/quote-dating.ts), so a test about something else pins a clock
+// inside the regular session; the as-of date still sets the day.
+const MIDSESSION = () => new Date("2026-06-08T16:00:00Z");
+
 let db: Database.Database;
 
 beforeEach(() => {
@@ -62,7 +67,7 @@ describe("fetchAndStoreQuotes", () => {
     };
 
     const res = await fetchAndStoreQuotes(db, CFG, "lst-token", {
-      asOfDate: "2026-06-08",
+      asOfDate: "2026-06-08", clock: MIDSESSION,
       fetchSnapshot: stub,
     });
 
@@ -115,7 +120,7 @@ describe("fetchAndStoreQuotes", () => {
     };
 
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-07-07",
+      asOfDate: "2026-07-07", clock: MIDSESSION,
       fetchSnapshot: stub,
       fetchYields: async () => ({}),
     });
@@ -168,7 +173,7 @@ describe("fetchAndStoreQuotes", () => {
     };
 
     await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-09",
+      asOfDate: "2026-06-09", clock: MIDSESSION,
       fetchSnapshot: snapshotStub,
       fetchYields: yieldStub,
     });
@@ -178,7 +183,7 @@ describe("fetchAndStoreQuotes", () => {
     // Second refresh whose yield fetcher returns nothing (already-fresh
     // candidate not selected / Finnhub down) must keep the known yield.
     await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-10",
+      asOfDate: "2026-06-10", clock: MIDSESSION,
       fetchSnapshot: snapshotStub,
       fetchYields: async () => ({}),
     });
@@ -195,7 +200,7 @@ describe("fetchAndStoreQuotes", () => {
       { conid: 8894, last: 81.19, bid: null, ask: null, ivUnderlying: 0.2, hv30d: 0.18, week52High: 90, week52Low: 60 },
     ];
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-09",
+      asOfDate: "2026-06-09", clock: MIDSESSION,
       fetchSnapshot: snapshotStub,
       fetchYields: async () => {
         throw new Error("finnhub down");
@@ -213,7 +218,7 @@ describe("fetchAndStoreQuotes", () => {
     const stub = async (): Promise<ParsedQuote[]> => [
       { conid: 265598, last: null, bid: null, ask: null, ivUnderlying: 0.24, hv30d: 0.23, week52High: 316.94, week52Low: 194.47 },
     ];
-    const res = await fetchAndStoreQuotes(db, CFG, "lst", { asOfDate: "2026-06-08", fetchSnapshot: stub });
+    const res = await fetchAndStoreQuotes(db, CFG, "lst", { asOfDate: "2026-06-08", clock: MIDSESSION, fetchSnapshot: stub });
 
     expect(res.securitiesUpdated).toBe(1);
     expect(res.pricesWritten).toBe(0); // no last → no price row
@@ -237,7 +242,7 @@ describe("fetchAndStoreQuotes", () => {
 
     // 2026-08-02 is a Sunday.
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-08-02",
+      asOfDate: "2026-08-02", clock: MIDSESSION,
       fetchSnapshot: stub,
       fetchYields: async () => ({}),
     });
@@ -262,7 +267,7 @@ describe("fetchAndStoreQuotes — synthetic-close price bump (reconciler-hardeni
       { conid: 265598, last: 302.94, bid: null, ask: null, ivUnderlying: 0.24, hv30d: 0.23, week52High: 316, week52Low: 194 },
     ];
     await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-08",
+      asOfDate: "2026-06-08", clock: MIDSESSION,
       fetchSnapshot: stub,
       fetchYields: async () => ({}),
     });
@@ -289,7 +294,7 @@ describe("fetchAndStoreQuotes — synthetic-close price bump (reconciler-hardeni
       { conid: 999111, last: 12.34, bid: null, ask: null, ivUnderlying: null, hv30d: null, week52High: null, week52Low: null },
     ];
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-08",
+      asOfDate: "2026-06-08", clock: MIDSESSION,
       fetchSnapshot: stub,
       fetchYields: async () => ({}),
     });
@@ -312,7 +317,7 @@ describe("fetchAndStoreQuotes — synthetic-close price bump (reconciler-hardeni
       { conid: 999222, last: 10, bid: null, ask: null, ivUnderlying: null, hv30d: null, week52High: null, week52Low: null },
     ];
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-06-08",
+      asOfDate: "2026-06-08", clock: MIDSESSION,
       fetchSnapshot: stub,
       fetchYields: async () => ({}),
     });

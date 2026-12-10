@@ -200,7 +200,12 @@ describe("snapshotToDb on a closed market day", () => {
   it("saveStreamingSnapshot names the skip so the Save button can say why nothing was stored", async () => {
     const { saveStreamingSnapshot } = await import("@/lib/tws/streaming");
     expect(saveStreamingSnapshot(db, { asOfDate: SUNDAY })).toEqual({ pricesSaved: 0, skippedReason: "market_closed" });
-    expect(saveStreamingSnapshot(db, { asOfDate: TRADING_DAY })).toEqual({ pricesSaved: 1, skippedReason: null });
+    // Mid-session clock: the cached last is today's price only inside the
+    // regular session (2026-12-09).
+    expect(saveStreamingSnapshot(db, { asOfDate: TRADING_DAY, clock: () => new Date(`${TRADING_DAY}T16:00:00Z`) })).toEqual({
+      pricesSaved: 1,
+      skippedReason: null,
+    });
   });
 
   it("the stream route returns the skip reason and the Save button words it", () => {
@@ -221,7 +226,7 @@ describe("snapshotToDb on a closed market day", () => {
 
   it("writes the price row on a trading day", async () => {
     const { snapshotToDb } = await import("@/lib/tws/streaming");
-    expect(snapshotToDb(db, { asOfDate: TRADING_DAY })).toBe(1);
+    expect(snapshotToDb(db, { asOfDate: TRADING_DAY, clock: () => new Date(`${TRADING_DAY}T16:00:00Z`) })).toBe(1);
     expect(db.prepare("SELECT date, source FROM prices").all()).toEqual([
       { date: TRADING_DAY, source: "tws" },
     ]);

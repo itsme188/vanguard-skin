@@ -30,6 +30,11 @@ import { getAllocationByDimension } from "@/lib/queries/analysis";
 import type { ParsedQuote } from "@/lib/ibkr/market-data";
 import type { IbkrOAuthConfig } from "@/lib/ibkr/oauth-client";
 
+// The price writers date a price by the session it describes (2026-12-09,
+// lib/ibkr/quote-dating.ts), so a test about something else pins a clock
+// inside the regular session; the as-of date still sets the day.
+const MIDSESSION = () => new Date("2026-06-08T16:00:00Z");
+
 const mockedGetIbApi = vi.mocked(getIbApi);
 
 /** A trading day (Fri 2026-01-02); synthetic ZZ* tickers and round numbers only. */
@@ -336,7 +341,7 @@ describe("disconnected fallback (IBKR Web API): the underlying is a price-only c
     hold(option("ZZV", "2025-12-19", 8002), 2);
     let requested: number[] = [];
     const res = await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: TRADING_DAY,
+      asOfDate: TRADING_DAY, clock: MIDSESSION,
       fetchSnapshot: async (_c, _l, conids) => {
         requested = [...requested, ...conids];
         return conids.map((c) => quote(c, 50));
@@ -357,7 +362,7 @@ describe("disconnected fallback (IBKR Web API): the underlying is a price-only c
     hold(option("ZZU", "2026-06-19", 8001), 2);
     let requested: number[] = [];
     await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: TRADING_DAY,
+      asOfDate: TRADING_DAY, clock: MIDSESSION,
       fetchSnapshot: async (_c, _l, conids) => {
         requested = [...requested, ...conids];
         return conids.map((c) => quote(c, 50));
@@ -372,7 +377,7 @@ describe("disconnected fallback (IBKR Web API): the underlying is a price-only c
     const under = stock("ZZU", 7001);
     hold(option("ZZU", "2026-06-19", 8001), 2);
     await fetchAndStoreQuotes(db, CFG, "lst", {
-      asOfDate: "2026-01-03",
+      asOfDate: "2026-01-03", clock: MIDSESSION,
       fetchSnapshot: async (_c, _l, conids) => conids.map((c) => quote(c, 50)),
       fetchYields: async () => ({}),
     });

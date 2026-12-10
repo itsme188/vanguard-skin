@@ -14,6 +14,11 @@ import { runMigrations } from "@/lib/db/migrate";
 import { writeIbkrHoldings } from "@/lib/ibkr/refresh";
 import type { MappedPosition } from "@/lib/ibkr/map-positions";
 
+// The price writers date a price by the session it describes (2026-12-09,
+// lib/ibkr/quote-dating.ts), so a test about something else pins a clock
+// inside the regular session; the as-of date still sets the day.
+const MIDSESSION = () => new Date("2026-06-08T16:00:00Z");
+
 let db: Database.Database;
 
 beforeEach(() => {
@@ -53,7 +58,7 @@ describe("writeIbkrHoldings on a closed market day", () => {
     ["Saturday", "2026-03-14"],
     ["a full-closure holiday", "2026-07-03"],
   ])("writes no dated row on %s but still updates security metadata", (_label, day) => {
-    const res = writeIbkrHoldings(db, SNAPSHOT, { asOfDate: day });
+    const res = writeIbkrHoldings(db, SNAPSHOT, { asOfDate: day, clock: MIDSESSION });
 
     expect(res.skippedReason).toBe("market_closed");
     expect(res.positionsWritten).toBe(0);
@@ -72,7 +77,7 @@ describe("writeIbkrHoldings on a closed market day", () => {
 
   it("writes holdings, prices, the snapshot and the FX rate on a trading day", () => {
     const day = "2026-03-13";
-    const res = writeIbkrHoldings(db, SNAPSHOT, { asOfDate: day });
+    const res = writeIbkrHoldings(db, SNAPSHOT, { asOfDate: day, clock: MIDSESSION });
 
     expect(res.skippedReason).toBeNull();
     expect(res.positionsWritten).toBe(2);

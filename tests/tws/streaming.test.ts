@@ -323,7 +323,7 @@ describe("snapshotToDb — synthetic-close price bump (reconciler-hardening, spe
   // The broader UTC sweep: at 19:30 Eastern in winter (EST) the UTC day has
   // already rolled. (From 20:00 Eastern nothing dated is written at all,
   // plan 2026-11-27 D6; tests/tws/closed-market-day-writers.test.ts pins it.)
-  it("an evening flush (19:30 Eastern, UTC already tomorrow) dates the price row with the Eastern day", () => {
+  it("an evening flush (19:30 Eastern, UTC already tomorrow) reads the Eastern day: the close goes under the session before it, the after-hours last is not stored", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-08T00:30:00Z"));
     try {
@@ -331,10 +331,14 @@ describe("snapshotToDb — synthetic-close price bump (reconciler-hardening, spe
       const secId = seedSecurity(db, "ZZA", { conId: 9 });
       insertHolding(db, acctId, secId, 100, "2026-01-01");
       cacheQuote(secId, "ZZA", 50);
+      getQuoteCache().get(secId)!.close = 48;
 
+      // Eastern day Mon 2026-12-07 (the UTC day is already the 8th): the
+      // cached close is the previous session's, Fri 2026-12-04; a UTC
+      // reading would have put it under the 7th.
       expect(snapshotToDb(db)).toBe(1);
-      const rows = db.prepare("SELECT date FROM prices WHERE security_id = ?").all(secId) as Array<{ date: string }>;
-      expect(rows).toEqual([{ date: "2026-12-07" }]);
+      const rows = db.prepare("SELECT date, close_price FROM prices WHERE security_id = ?").all(secId);
+      expect(rows).toEqual([{ date: "2026-12-04", close_price: 48 }]);
     } finally {
       vi.useRealTimers();
     }
