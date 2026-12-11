@@ -179,15 +179,13 @@ describe("factorTopTierPanelView", () => {
       "Crypto: top tier",
     );
   });
-  it("base unusable: state and text; names kept, figures null (Review Focus 5)", () => {
+  it("base unusable: state and text; no lists, figures null (Review Focus 5)", () => {
     const v = factorTopTierPanelView(full, { ...base, baseUsable: false });
     expect(v.state).toBe("base-unusable");
     expect(v.stateText).toBe(BASE_UNUSABLE_TEXT);
     expect([v.netPct, v.grossPct, v.longPct, v.hedgePct]).toEqual([null, null, null, null]);
-    const all = [...v.long, ...v.hedges];
-    expect(all.flatMap((g) => g.names)).toHaveLength(8);
-    expect(all.every((g) => g.subtotalPct === null)).toBe(true);
-    expect(all.flatMap((g) => g.names).every((n) => n.netPct === null)).toBe(true);
+    expect(v.long).toEqual([]);
+    expect(v.hedges).toEqual([]);
   });
   it("empty tier: no positions sentence (Review Focus 5)", () => {
     const v = factorTopTierPanelView(row({ topNames: [], topTierLevels: [] }), base);
@@ -200,7 +198,7 @@ describe("factorTopTierPanelView", () => {
       base,
     );
     expect(v.state).toBe("unmeasured");
-    expect(v.stateText).toBe("2 positions rated in this tier could not be measured and are left out");
+    expect(v.stateText).toBe("2 positions rated in this tier could not be measured and are left out.");
     expect(v.unmodelledCount).toBe(2);
   });
   it("ok state carries counts and figures", () => {

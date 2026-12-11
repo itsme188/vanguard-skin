@@ -199,24 +199,13 @@ export function factorTopTierPanelView(
     stateText = `No positions ${tierCaption(row.topTierLevels)} in this scope.`;
   } else if (!hasNames) {
     state = "unmeasured";
-    stateText = `${unmodelledCount} positions rated in this tier could not be measured and are left out`;
+    stateText = `${unmodelledCount} positions rated in this tier could not be measured and are left out.`;
   }
 
-  // Without a usable base no name has a sign, so none can be called a hedge:
-  // every name is listed under Long, by symbol, with no figures.
-  let longNames: FactorTopTierName[];
-  let hedgeNames: FactorTopTierName[];
-  if (usable) {
-    longNames = row.topNames.filter((n) => nz(n.netPct) > 0);
-    hedgeNames = row.topNames.filter((n) => nz(n.netPct) < 0);
-  } else {
-    longNames = row.topNames.map((n) => ({
-      ...n,
-      netPct: null,
-      legs: n.legs.map((l) => ({ ...l, netPct: null })),
-    }));
-    hedgeNames = [];
-  }
+  // Without a usable base no name has a sign: build no lists, the state text
+  // carries the message.
+  const longNames = usable ? row.topNames.filter((n) => nz(n.netPct) > 0) : [];
+  const hedgeNames = usable ? row.topNames.filter((n) => nz(n.netPct) < 0) : [];
 
   return {
     title,
