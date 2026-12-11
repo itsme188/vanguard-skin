@@ -17,7 +17,12 @@ import {
 import type {
   FactorExposureSummary,
   FactorExposureSummaryRow,
+  FactorLegEstimate,
+  FactorNameGroup,
+  FactorTopTierLeg,
+  FactorTopTierName,
 } from "@/lib/analysis/factor-summary-types";
+import { formatCompactOptionSymbol } from "@/lib/format";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
 import { accountScopeAndSql, accountScopeCondition } from "@/lib/queries/account-scope-sql";
 import {
@@ -33,6 +38,8 @@ import {
   exposureNetWorth,
   exposureShareBase,
   exposureShare,
+  exposureNameKey,
+  nameNettedExposure,
   leverageIdentityColumnsSql,
   leverageUnderlyingJoinSql,
   type BookExposureRow,
@@ -776,9 +783,17 @@ function exposurePct(exposure: number, base: number | null): number | null {
  * level's `netPct` IS the Breakdown's `exposure_pct` for that bucket, and a
  * tile's `topNetPct` is the sum of its top-tier rows.
  *
- *   - topLong / topOffset: Σ positive / Σ negative ROW exposure in the top
- *     tier (`isFactorTopTier`), per (account, security) row, so a put is an
- *     offset even when its name is also held long (B-R4);
+ *   - topLong / topOffset / topGross: the top tier's rows (`isFactorTopTier`
+ *     on each row's OWN bucket, T-R3) netted BY NAME first (`exposureNameKey`,
+ *     `nameNettedExposure`, T-R2): Σ positive names, Σ negative names, and
+ *     long minus offset. A put on a name held long shrinks that name's line;
+ *     net is unchanged by the netting;
+ *   - topNames: every top-tier name whose net is not zero (|x| >= half a
+ *     cent), with its group (T-R4), display symbol and link (T-R8) and, when
+ *     it has two or more securities or any option, its legs (one per
+ *     security, summed across accounts) with their estimate flags (T-R9);
+ *     names that net to zero are counted (T-R11), rows with null exposure in
+ *     the tier are counted per security (T-R10);
  *   - notRatedGrossPct: Σ |exposure| in the Unknown bucket over Σ |exposure|
  *     of every modelled row, so a long and a short cannot cancel (B-R6);
  *   - a row with null exposure (a leveraged or inverse fund with no usable
@@ -796,13 +811,20 @@ export function getFactorExposureSummary(
   db: Database.Database,
   accountIds?: number[]
 ): FactorExposureSummary {
-  const bucketColumns = STRIP_FACTORS.map((f) => `${factorBucketSql(f)} AS bucket_${f}`).join(",\n        ");
+  const bucketColumns = [
+    ...STRIP_FACTORS.map((f) => `${factorBucketSql(f)} AS bucket_${f}`),
+    "s.symbol AS symbol",
+    `${LEVERAGE_UNDERLYING_ALIAS}.symbol AS underlying_symbol_resolved`,
+  ].join(",\n        ");
   const joins = `${underlyingInheritJoinSql()}
       ${FACTOR_LEVEL_JOINS_SQL}`;
   const { conditions, params } = bookScopeConditions(accountIds);
   const rows = db
     .prepare(bookHoldingRowsSql(bucketColumns, joins, conditions))
-    .all(...params) as Array<BookExposureRow & Record<`bucket_${FactorColumn}`, string>>;
+    .all(...params) as Array<
+    BookExposureRow &
+      Record<`bucket_${FactorColumn}`, string> & { symbol: string; underlying_symbol_resolved: string | null }
+  >;
 
   const optionExposures = getOptionExposureMap(db, accountIds);
   const base = breakdownExposureBase(db, accountIds, rows, optionExposures);
@@ -810,7 +832,14 @@ export function getFactorExposureSummary(
   const perFactor = new Map(
     STRIP_FACTORS.map((f) => [
       f,
-      { long: 0, offset: 0, unknownGross: 0, levels: new Map<string, number>() },
+      {
+        unknownGross: 0,
+        levels: new Map<string, number>(),
+        topLevels: new Set<string>(),
+        topItems: [] as Array<{ name: number; exposure: number }>,
+        topNames: new Map<number, TopTierNameAcc>(),
+        topUnmodelled: new Set<number>(),
+      },
     ])
   );
   let gross = 0;
@@ -824,24 +853,37 @@ export function getFactorExposureSummary(
       unmodelled.add(row.security_id);
       // The Breakdown still lists the bucket (exposure 0, the fund counted).
       for (const f of STRIP_FACTORS) {
-        const levels = perFactor.get(f)!.levels;
+        const acc = perFactor.get(f)!;
         const level = row[`bucket_${f}`];
-        if (!levels.has(level)) levels.set(level, 0);
+        if (!acc.levels.has(level)) acc.levels.set(level, 0);
+        if (isFactorTopTier(level)) {
+          acc.topLevels.add(level);
+          acc.topUnmodelled.add(row.security_id);
+        }
       }
       continue;
     }
-    if ((row.security_type ?? "").toLowerCase() === "option") {
-      if (optionExposures.usedPriceFallback(row.security_id)) unpricedUnderlying.add(row.security_id);
-      else if (optionExposures.usedDefaultVolatility(row.security_id)) estimatedVol.add(row.security_id);
+    const isOption = (row.security_type ?? "").toLowerCase() === "option";
+    let estimate: FactorLegEstimate | null = null;
+    if (isOption) {
+      if (optionExposures.usedPriceFallback(row.security_id)) {
+        unpricedUnderlying.add(row.security_id);
+        estimate = "no-underlying-price";
+      } else if (optionExposures.usedDefaultVolatility(row.security_id)) {
+        estimatedVol.add(row.security_id);
+        estimate = "default-volatility";
+      }
     }
     gross += Math.abs(exposure);
+    const nameKey = exposureNameKey(row);
     for (const f of STRIP_FACTORS) {
       const acc = perFactor.get(f)!;
       const level = row[`bucket_${f}`];
       acc.levels.set(level, (acc.levels.get(level) ?? 0) + exposure);
       if (isFactorTopTier(level)) {
-        if (exposure > 0) acc.long += exposure;
-        else if (exposure < 0) acc.offset += exposure;
+        acc.topLevels.add(level);
+        acc.topItems.push({ name: nameKey, exposure });
+        addTopTierLeg(acc.topNames, nameKey, row, isOption, exposure, estimate);
       }
       if (level === "Unknown") acc.unknownGross += Math.abs(exposure);
     }
@@ -849,17 +891,29 @@ export function getFactorExposureSummary(
 
   const factors: FactorExposureSummaryRow[] = STRIP_FACTORS.map((factor) => {
     const acc = perFactor.get(factor)!;
+    const top = nameNettedExposure(acc.topItems);
+    let netZero = 0;
+    const topNames: FactorTopTierName[] = [];
+    for (const [securityId, name] of acc.topNames) {
+      if (Math.abs(name.exposure) < NAME_NET_ZERO_USD) {
+        netZero++;
+        continue;
+      }
+      topNames.push(topTierNameView(securityId, name, base));
+    }
     return {
       factor,
-      topLongPct: exposurePct(acc.long, base),
-      topOffsetPct: exposurePct(acc.offset, base),
-      topNetPct: exposurePct(acc.long + acc.offset, base),
+      topLongPct: exposurePct(top.long, base),
+      topOffsetPct: exposurePct(top.short, base),
+      topNetPct: exposurePct(top.long + top.short, base),
+      topGrossPct: exposurePct(top.gross, base),
+      topTierLevels: [...acc.topLevels].sort(byFactorRankHighFirst),
+      topNames,
+      topNetZeroCount: netZero,
+      topUnmodelledCount: acc.topUnmodelled.size,
       notRatedGrossPct: base === null || gross === 0 ? null : (acc.unknownGross / gross) * 100,
       levels: [...acc.levels.entries()]
-        .sort(
-          ([a], [b]) =>
-            (FACTOR_SORT_RANK[b] ?? 0) - (FACTOR_SORT_RANK[a] ?? 0) || a.localeCompare(b)
-        )
+        .sort(([a], [b]) => byFactorRankHighFirst(a, b))
         .map(([level, exposure]) => ({ level, netPct: exposurePct(exposure, base) })),
     };
   });
@@ -870,6 +924,91 @@ export function getFactorExposureSummary(
     unmodelledCount: unmodelled.size,
     estimatedVolOptions: estimatedVol.size,
     unpricedUnderlyingOptions: unpricedUnderlying.size,
+  };
+}
+
+/** Factor levels highest first by FACTOR_SORT_RANK, ties A→Z. */
+function byFactorRankHighFirst(a: string, b: string): number {
+  return (FACTOR_SORT_RANK[b] ?? 0) - (FACTOR_SORT_RANK[a] ?? 0) || a.localeCompare(b);
+}
+
+/** A name whose summed exposure is under half a cent nets to zero (T-R11). */
+const NAME_NET_ZERO_USD = 0.005;
+
+/** One top-tier name while the summary sums it, keyed by `exposureNameKey`. */
+interface TopTierNameAcc {
+  symbol: string;
+  group: FactorNameGroup;
+  exposure: number;
+  legs: Map<number, { label: string; isOption: boolean; exposure: number; estimate: FactorLegEstimate | null }>;
+}
+
+/**
+ * Add one top-tier row to its name: the name's display symbol and group
+ * from the row (T-R8, T-R4), the row's exposure to the name and to its leg
+ * (one leg per security, summed across accounts).
+ */
+function addTopTierLeg(
+  names: Map<number, TopTierNameAcc>,
+  nameKey: number,
+  row: BookExposureRow & { symbol: string; underlying_symbol_resolved: string | null },
+  isOption: boolean,
+  exposure: number,
+  estimate: FactorLegEstimate | null
+): void {
+  let name = names.get(nameKey);
+  if (!name) {
+    // An option nets into its underlying's name when that row is on file
+    // (exposureNameKey); with none it is its own name, shown as its contract.
+    const resolved = isOption && row.underlying_security_id != null;
+    const symbol = resolved
+      ? (row.underlying_symbol_resolved ?? row.symbol)
+      : isOption
+        ? formatCompactOptionSymbol(row.symbol)
+        : row.symbol;
+    const type = ((isOption ? row.underlying_security_type : null) ?? row.security_type ?? "").toLowerCase();
+    const group: FactorNameGroup = type === "etf" || type === "mutual fund" ? "fund" : "single";
+    name = { symbol, group, exposure: 0, legs: new Map() };
+    names.set(nameKey, name);
+  }
+  name.exposure += exposure;
+  const leg = name.legs.get(row.security_id);
+  if (leg) {
+    leg.exposure += exposure;
+    // One contract has one provenance in practice; never hide an estimate.
+    leg.estimate = leg.estimate ?? estimate;
+    return;
+  }
+  const label = isOption
+    ? formatCompactOptionSymbol(row.symbol)
+    : (row.security_type ?? "").toLowerCase() === "bond"
+      ? "bond"
+      : "shares";
+  name.legs.set(row.security_id, { label, isOption, exposure, estimate });
+}
+
+/** The wire shape of one top-tier name: legs only for 2+ securities or any option (T-R8). */
+function topTierNameView(securityId: number, name: TopTierNameAcc, base: number | null): FactorTopTierName {
+  const legs = [...name.legs.entries()];
+  const showLegs = legs.length >= 2 || legs.some(([, leg]) => leg.isOption);
+  return {
+    securityId,
+    symbol: name.symbol,
+    group: name.group,
+    netPct: exposurePct(name.exposure, base),
+    legs: showLegs
+      ? legs
+          // Shares and bonds first, then contracts, each A→Z by label.
+          .sort(([, a], [, b]) => Number(a.isOption) - Number(b.isOption) || a.label.localeCompare(b.label))
+          .map(
+            ([legId, leg]): FactorTopTierLeg => ({
+              securityId: legId,
+              label: leg.label,
+              netPct: exposurePct(leg.exposure, base),
+              estimate: leg.estimate,
+            })
+          )
+      : [],
   };
 }
 

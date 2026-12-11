@@ -21,7 +21,8 @@ import { todayET } from "@/lib/calendar/date-utils";
 import { getAllocationByDimension, getFactorExposureSummary } from "@/lib/queries/analysis";
 import { getOptionExposureMap, getPortfolioExposureSummary } from "@/lib/compute/exposure";
 import { STRIP_FACTORS, type FactorColumn } from "@/lib/factors";
-import type { FactorExposureSummaryRow } from "@/lib/analysis/factor-summary-types";
+import type { FactorExposureSummaryRow, FactorTopTierName } from "@/lib/analysis/factor-summary-types";
+import { formatCompactOptionSymbol } from "@/lib/format";
 
 let db: Database.Database;
 let A: number;
@@ -96,6 +97,31 @@ function factors(securityId: number, levels: Partial<Record<FactorColumn, string
     `INSERT INTO security_factors (security_id, ${cols.join(", ")}, factor_source)
      VALUES (?, ${cols.map(() => "?").join(", ")}, 'csv_import')`
   ).run(securityId, ...cols.map((c) => levels[c]!));
+}
+
+/** OCC symbol for a contract on `und` expiring EXPIRY. */
+function occ(und: string, cp: "C" | "P", strike: number): string {
+  const [y, m, d] = EXPIRY.split("-");
+  return `${und.padEnd(6)}${y.slice(2)}${m}${d}${cp}${String(Math.round(strike * 1000)).padStart(8, "0")}`;
+}
+
+/** An option security on `und` (OCC symbol, no price unless the test adds one). */
+function opt(und: string, cp: "C" | "P", strike: number): number {
+  return sec(occ(und, cp, strike), { underlying: und, optionType: cp === "C" ? "CALL" : "PUT", strike });
+}
+
+/**
+ * A 1% IBKR volatility on the underlying. With spot 100 and a strike of 200
+ * or 50, |d1| > 60 and normCdf saturates (it returns exactly 0 or 1 beyond
+ * |8|): an in-the-money call's delta is exactly +1, a put's exactly -1, and
+ * an out-of-the-money contract's exactly 0. So one contract (multiplier 100)
+ * on a 100 stock is exactly ±10,000 of exposure, worked by hand.
+ */
+function lowVol(underlyingId: number) {
+  db.prepare("INSERT INTO security_quotes (security_id, as_of_date, iv_underlying) VALUES (?, ?, 0.01)").run(
+    underlyingId,
+    TODAY
+  );
 }
 
 function netWorth(accountId: number, total: number) {
@@ -214,15 +240,25 @@ describe("getFactorExposureSummary: 1. parity with the factor Breakdown", () => 
     }
   });
 
-  it("the put on the held name is an offset in its own top tier; the index put is under the index's rating", () => {
+  it("the put on the held name nets into its long line (T-R2); the index put is under the index's rating", () => {
     seedParityBook();
     const ai = row(getFactorExposureSummary(db, [A, B]), "ai_exposure");
     // The long put has negative delta exposure and sits in Very High AI.
     const veryHigh = getAllocationByDimension(db, "ai_exposure", [A, B]).find((b) => b.group_name === "Very High")!;
     expect(veryHigh.net_exposure).toBeLessThan(10_000);
-    expect(ai.topOffsetPct!).toBeLessThan(-8); // the short (-2,000 / 25,000) plus the put
+    expect(veryHigh.net_exposure).toBeGreaterThan(0);
+    // Netted by name: ZZAI's put shrinks ZZAI's line (still long), so the
+    // only hedge left is the short ZZSHT: -2,000 / 25,000 = -8%.
+    expect(ai.topOffsetPct!).toBeCloseTo(-8, 9);
+    const zzai = ai.topNames.find((n) => n.symbol === "ZZAI")!;
+    // Very High holds ZZAI and its put only, so the name IS the level.
+    expect(zzai.netPct!).toBeCloseTo(level(ai, "Very High")!, 9);
+    expect(zzai.legs.map((l) => l.label).sort()).toEqual(["ZZAI P100", "shares"]);
     // The index put is Moderate: it lowers Moderate, never the top tier.
     expect(level(ai, "Moderate")!).toBeLessThan(0);
+    expect(ai.topNames.some((n) => n.symbol.startsWith("ZZIDX"))).toBe(false);
+    // ZZINV (inverse, no factor) is rated High: counted, not listed (T-R10).
+    expect(ai.topUnmodelledCount).toBe(1);
   });
 });
 
@@ -329,6 +365,11 @@ describe("getFactorExposureSummary: 5. the base", () => {
     const un = sec("ZZUN");
     price(un, 100);
     hold(A, un, 10);
+    // A far out-of-the-money put at 1% volatility: delta exactly 0, so it
+    // moves no figure (gross stays 11,000) but gives ZZSTK a second leg.
+    lowVol(stk);
+    const put = opt("ZZSTK", "P", 50);
+    hold(A, put, 1);
   }
 
   function expectAllNull(s: ReturnType<typeof getFactorExposureSummary>) {
@@ -337,32 +378,56 @@ describe("getFactorExposureSummary: 5. the base", () => {
       expect(f.topLongPct).toBeNull();
       expect(f.topOffsetPct).toBeNull();
       expect(f.topNetPct).toBeNull();
+      expect(f.topGrossPct).toBeNull();
       expect(f.notRatedGrossPct).toBeNull();
       for (const l of f.levels) expect(l.netPct).toBeNull();
+      for (const n of f.topNames) {
+        expect(n.netPct).toBeNull();
+        for (const leg of n.legs) expect(leg.netPct).toBeNull();
+      }
     }
+  }
+
+  /** Names, legs and counts are still there with an unusable base. */
+  function expectNamesPresent(s: ReturnType<typeof getFactorExposureSummary>) {
+    const ai = row(s, "ai_exposure");
+    expect(ai.topTierLevels).toEqual(["High"]);
+    expect(ai.topNames).toHaveLength(1);
+    expect(ai.topNames[0].symbol).toBe("ZZSTK");
+    expect(ai.topNames[0].legs.map((l) => l.label)).toEqual(["shares", formatCompactOptionSymbol(occ("ZZSTK", "P", 50))]);
+    expect(ai.topNetZeroCount).toBe(0);
+    expect(ai.topUnmodelledCount).toBe(0);
   }
 
   it("missing net worth: every pct null", () => {
     seedSmall();
-    expectAllNull(getFactorExposureSummary(db, [A]));
+    const s = getFactorExposureSummary(db, [A]);
+    expectAllNull(s);
+    expectNamesPresent(s);
   });
 
   it("zero net worth: every pct null", () => {
     seedSmall();
     netWorth(A, 0);
-    expectAllNull(getFactorExposureSummary(db, [A]));
+    const s = getFactorExposureSummary(db, [A]);
+    expectAllNull(s);
+    expectNamesPresent(s);
   });
 
   it("negative net worth: every pct null", () => {
     seedSmall();
     netWorth(A, -5_000);
-    expectAllNull(getFactorExposureSummary(db, [A]));
+    const s = getFactorExposureSummary(db, [A]);
+    expectAllNull(s);
+    expectNamesPresent(s);
   });
 
   it("near-neutral net worth (5% of gross or less): every pct null", () => {
     seedSmall();
     netWorth(A, 500); // gross 11,000: 500 is under 5%
-    expectAllNull(getFactorExposureSummary(db, [A]));
+    const s = getFactorExposureSummary(db, [A]);
+    expectAllNull(s);
+    expectNamesPresent(s);
   });
 
   it("[] reads no account: no rows contribute and every pct is null", () => {
@@ -371,7 +436,11 @@ describe("getFactorExposureSummary: 5. the base", () => {
     const s = getFactorExposureSummary(db, []);
     expectAllNull(s);
     expect(s.factors.map((f) => f.factor)).toEqual([...STRIP_FACTORS]);
-    for (const f of s.factors) expect(f.levels).toEqual([]);
+    for (const f of s.factors) {
+      expect(f.levels).toEqual([]);
+      expect(f.topNames).toEqual([]);
+      expect(f.topTierLevels).toEqual([]);
+    }
     expect(s.unmodelledCount).toBe(0);
   });
 
@@ -494,6 +563,339 @@ describe("getFactorExposureSummary: 7. provenance", () => {
     expect(s.short_exposure).toBeCloseTo(PINNED.short_exposure, 6);
     expect(s.net_ratio!).toBeCloseTo(PINNED.net_ratio, 9);
     expect(s.gross_ratio!).toBeCloseTo(PINNED.gross_ratio, 9);
+  });
+});
+
+describe("getFactorExposureSummary: 8. the top tier netted by name, with names and legs", () => {
+  // Every option below is on a 100 stock with a 1% volatility (`lowVol`) and
+  // a strike of 200 or 50, so its delta is exactly +1, -1 or 0: one contract
+  // is exactly 10,000 of exposure either way (see lowVol). An option with no
+  // underlying price falls to ±2.5 x its market value
+  // (DEFAULT_OPTION_ELASTICITY), also worked by hand.
+
+  function stock(symbol: string, qty: number, ai: string, accountId = A, o: SecOpts = {}): number {
+    const id = sec(symbol, o);
+    price(id, 100);
+    if (qty !== 0) hold(accountId, id, qty);
+    factors(id, { ai_exposure: ai });
+    lowVol(id);
+    return id;
+  }
+
+  function name(r: FactorExposureSummaryRow, symbol: string): FactorTopTierName {
+    const n = r.topNames.find((x) => x.symbol === symbol);
+    if (!n) throw new Error(`no top-tier name ${symbol} on ${r.factor}: ${r.topNames.map((x) => x.symbol).join(", ")}`);
+    return n;
+  }
+
+  const close = (v: number) => expect.closeTo(v, 9);
+
+  it("nets a held name's put into its long line (T-R2)", () => {
+    const aaa = stock("ZZAAA", 300, "High"); // +30,000
+    const put = opt("ZZAAA", "P", 200);
+    hold(A, put, 1); // delta -1: -10,000, inherits ZZAAA's High
+    netWorth(A, 50_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    // Per row this was long 30,000 (60%) and offset -10,000 (-20%). By name:
+    // ZZAAA = 30,000 - 10,000 = 20,000 -> 40% long, no hedge line.
+    expect(ai.topLongPct).toBeCloseTo(40, 9);
+    expect(ai.topOffsetPct).toBe(0);
+    expect(ai.topNetPct).toBeCloseTo(40, 9); // unchanged by netting
+    expect(ai.topGrossPct).toBeCloseTo(40, 9);
+    expect(ai.topNames).toEqual([
+      {
+        securityId: aaa,
+        symbol: "ZZAAA",
+        group: "single",
+        netPct: close(40),
+        legs: [
+          { securityId: aaa, label: "shares", netPct: close(60), estimate: null },
+          { securityId: put, label: formatCompactOptionSymbol(occ("ZZAAA", "P", 200)), netPct: close(-20), estimate: null },
+        ],
+      },
+    ]);
+    expect(ai.topNetZeroCount).toBe(0);
+  });
+
+  it("a short call shrinks the long; a short put adds to it", () => {
+    stock("ZZBBB", 200, "High"); // +20,000
+    const call = opt("ZZBBB", "C", 50);
+    hold(A, call, -1); // delta +1, short one: -10,000 -> ZZBBB 10,000
+    stock("ZZCCC", 100, "High"); // +10,000
+    const put = opt("ZZCCC", "P", 200);
+    hold(A, put, -1); // delta -1, short one: +10,000 -> ZZCCC 20,000
+    netWorth(A, 50_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(name(ai, "ZZBBB").netPct).toBeCloseTo(20, 9); // 10,000 / 50,000
+    expect(name(ai, "ZZBBB").legs.find((l) => l.securityId === call)!.netPct).toBeCloseTo(-20, 9);
+    expect(name(ai, "ZZCCC").netPct).toBeCloseTo(40, 9); // 20,000 / 50,000
+    expect(name(ai, "ZZCCC").legs.find((l) => l.securityId === put)!.netPct).toBeCloseTo(20, 9);
+    expect(ai.topLongPct).toBeCloseTo(60, 9);
+    expect(ai.topOffsetPct).toBe(0);
+    expect(ai.topGrossPct).toBeCloseTo(60, 9);
+  });
+
+  it("an overhedged name is a hedge line with both legs", () => {
+    const ddd = stock("ZZDDD", 100, "High"); // +10,000
+    const put = opt("ZZDDD", "P", 200);
+    hold(A, put, 2); // -20,000 -> ZZDDD -10,000
+    stock("ZZEEE", 300, "High"); // +30,000
+    netWorth(A, 40_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(ai.topLongPct).toBeCloseTo(75, 9); // 30,000 / 40,000
+    expect(ai.topOffsetPct).toBeCloseTo(-25, 9); // -10,000 / 40,000
+    expect(ai.topNetPct).toBeCloseTo(50, 9);
+    expect(ai.topGrossPct).toBeCloseTo(100, 9); // 75 - (-25)
+    const d = name(ai, "ZZDDD");
+    expect(d.netPct).toBeCloseTo(-25, 9);
+    expect(d.legs).toEqual([
+      { securityId: ddd, label: "shares", netPct: close(25), estimate: null },
+      { securityId: put, label: formatCompactOptionSymbol(occ("ZZDDD", "P", 200)), netPct: close(-50), estimate: null },
+    ]);
+  });
+
+  it("an inverse fund is a fund-group hedge", () => {
+    stock("ZZINV", 10, "High", A, { type: "ETF", name: "ZZ UltraPro Short Fund", leverage: -1 }); // 1,000 x -1
+    stock("ZZSTK", 100, "High"); // +10,000
+    netWorth(A, 20_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    const inv = name(ai, "ZZINV");
+    expect(inv.group).toBe("fund");
+    expect(inv.netPct).toBeCloseTo(-5, 9); // -1,000 / 20,000
+    expect(inv.legs).toEqual([]);
+    expect(ai.topLongPct).toBeCloseTo(50, 9);
+    expect(ai.topOffsetPct).toBeCloseTo(-5, 9);
+    expect(ai.topGrossPct).toBeCloseTo(55, 9);
+  });
+
+  it("ETF and Mutual Fund are fund; Stock is single (T-R4)", () => {
+    const etf = stock("ZZETF", 10, "High", A, { type: "etf", name: "ZZ Sector Fund" });
+    stock("ZZMUT", 10, "High", A, { type: "Mutual Fund", name: "ZZ Growth Fund" });
+    stock("ZZSTK", 10, "High");
+    // A call on the ETF groups by its underlying's type.
+    const call = opt("ZZETF", "C", 50);
+    hold(A, call, 1);
+    // A call on a stock with no stored rating of its own and no held shares.
+    stock("ZZOPT", 0, "High");
+    hold(A, opt("ZZOPT", "C", 50), 1);
+    netWorth(A, 40_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(name(ai, "ZZETF").group).toBe("fund");
+    expect(name(ai, "ZZETF").securityId).toBe(etf);
+    expect(name(ai, "ZZETF").legs.map((l) => l.securityId)).toEqual([etf, call]);
+    expect(name(ai, "ZZMUT").group).toBe("fund");
+    expect(name(ai, "ZZSTK").group).toBe("single");
+    expect(name(ai, "ZZOPT").group).toBe("single");
+  });
+
+  it("a fund stored as Stock groups as single (known limit, Review Focus 3)", () => {
+    stock("ZZIDX", 10, "High", A, { type: "Stock", name: "ZZ Broad Index Fund" });
+    netWorth(A, 10_000);
+    expect(name(row(getFactorExposureSummary(db, [A]), "ai_exposure"), "ZZIDX").group).toBe("single");
+  });
+
+  it("one name across two accounts is one line (Review Focus 1): shares in A, a put in B", () => {
+    const aaa = stock("ZZAAA", 300, "High"); // +30,000 in A
+    const put = opt("ZZAAA", "P", 200);
+    hold(B, put, 1); // -10,000 in B
+    netWorth(A, 40_000);
+    netWorth(B, 10_000);
+
+    const ai = row(getFactorExposureSummary(db, [A, B]), "ai_exposure");
+    expect(ai.topNames).toHaveLength(1);
+    const n = name(ai, "ZZAAA");
+    expect(n.securityId).toBe(aaa);
+    expect(n.netPct).toBeCloseTo(40, 9); // 20,000 / 50,000
+    expect(n.legs.map((l) => [l.securityId, l.netPct])).toEqual([
+      [aaa, close(60)],
+      [put, close(-20)],
+    ]);
+  });
+
+  it("one name across two accounts is one line (Review Focus 1): shares in both", () => {
+    const aaa = stock("ZZAAA", 100, "High"); // +10,000 in A
+    hold(B, aaa, 100); // +10,000 in B
+    netWorth(A, 20_000);
+    netWorth(B, 20_000);
+
+    const ai = row(getFactorExposureSummary(db, [A, B]), "ai_exposure");
+    expect(ai.topNames).toEqual([{ securityId: aaa, symbol: "ZZAAA", group: "single", netPct: close(50), legs: [] }]);
+  });
+
+  it("the same option long in one account and short in another nets to zero and is counted", () => {
+    stock("ZZAAA", 0, "High"); // priced, not held
+    const put = opt("ZZAAA", "P", 200);
+    hold(A, put, 1); // -10,000
+    hold(B, put, -1); // +10,000
+    stock("ZZSTK", 100, "High"); // +10,000
+    netWorth(A, 20_000);
+    netWorth(B, 5_000);
+
+    const ai = row(getFactorExposureSummary(db, [A, B]), "ai_exposure");
+    expect(ai.topNames.map((n) => n.symbol)).toEqual(["ZZSTK"]);
+    expect(ai.topNetZeroCount).toBe(1);
+    expect(ai.topLongPct).toBeCloseTo(40, 9); // 10,000 / 25,000
+    expect(ai.topOffsetPct).toBe(0);
+  });
+
+  it("an option-only name shows its contract", () => {
+    const aaa = stock("ZZAAA", 0, "High"); // priced, not held
+    const put = opt("ZZAAA", "P", 200);
+    hold(A, put, 1); // -10,000
+    stock("ZZSTK", 300, "High"); // +30,000
+    netWorth(A, 40_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(name(ai, "ZZAAA")).toEqual({
+      securityId: aaa,
+      symbol: "ZZAAA",
+      group: "single",
+      netPct: close(-25),
+      legs: [{ securityId: put, label: formatCompactOptionSymbol(occ("ZZAAA", "P", 200)), netPct: close(-25), estimate: null }],
+    });
+  });
+
+  it("an option with no underlying securities row keeps its own line (Review Focus 2)", () => {
+    // No ZZNOU / ZZNOC securities rows: no underlying price, so the
+    // market-value fallback: put -2.5 x 500 = -1,250; call +2.5 x 400 = +1,000.
+    const put = opt("ZZNOU", "P", 50);
+    price(put, 5);
+    hold(A, put, 1);
+    factors(put, { ai_exposure: "High" });
+    const call = opt("ZZNOC", "C", 50);
+    price(call, 4);
+    hold(A, call, 1);
+    factors(call, { ai_exposure: "High" });
+    stock("ZZMID", 100, "Moderate"); // +10,000, not top tier
+    netWorth(A, 20_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    const putSymbol = formatCompactOptionSymbol(occ("ZZNOU", "P", 50));
+    expect(putSymbol).not.toBe(occ("ZZNOU", "P", 50));
+    expect(name(ai, putSymbol)).toEqual({
+      securityId: put,
+      symbol: putSymbol,
+      group: "single",
+      netPct: close(-6.25), // -1,250 / 20,000
+      legs: [{ securityId: put, label: putSymbol, netPct: close(-6.25), estimate: "no-underlying-price" }],
+    });
+    expect(name(ai, formatCompactOptionSymbol(occ("ZZNOC", "C", 50))).securityId).toBe(call);
+    expect(ai.topLongPct).toBeCloseTo(5, 9); // 1,000 / 20,000
+    expect(ai.topOffsetPct).toBeCloseTo(-6.25, 9);
+    expect(ai.topNetPct).toBeCloseTo(-1.25, 9);
+    expect(ai.topGrossPct).toBeCloseTo(11.25, 9);
+  });
+
+  it("an option rated outside its stock's tier is not netted into it (T-R3): stock High, put Moderate", () => {
+    const fff = stock("ZZFFF", 300, "High"); // +30,000
+    const put = opt("ZZFFF", "P", 200);
+    hold(A, put, 1); // -10,000, rated Moderate on its own row
+    factors(put, { ai_exposure: "Moderate" });
+    netWorth(A, 40_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(ai.topNames).toEqual([{ securityId: fff, symbol: "ZZFFF", group: "single", netPct: close(75), legs: [] }]);
+    expect(ai.topLongPct).toBeCloseTo(75, 9); // 30,000 / 40,000
+    expect(ai.topOffsetPct).toBe(0);
+    expect(ai.topGrossPct).toBeCloseTo(75, 9);
+    expect(level(ai, "Moderate")).toBeCloseTo(-25, 9);
+    expectTopTierParity(ai, [A]);
+  });
+
+  it("an option rated outside its stock's tier is not netted into it (T-R3): stock Moderate, put High", () => {
+    const fff = stock("ZZFFF", 300, "Moderate"); // +30,000, not top tier
+    const put = opt("ZZFFF", "P", 200);
+    hold(A, put, 1); // -10,000, rated High on its own row
+    factors(put, { ai_exposure: "High" });
+    netWorth(A, 40_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    expect(ai.topNames).toEqual([
+      {
+        securityId: fff,
+        symbol: "ZZFFF",
+        group: "single",
+        netPct: close(-25),
+        legs: [{ securityId: put, label: formatCompactOptionSymbol(occ("ZZFFF", "P", 200)), netPct: close(-25), estimate: null }],
+      },
+    ]);
+    expect(ai.topLongPct).toBe(0);
+    expect(ai.topOffsetPct).toBeCloseTo(-25, 9);
+    expect(ai.topGrossPct).toBeCloseTo(25, 9);
+    expect(level(ai, "Moderate")).toBeCloseTo(75, 9);
+    expectTopTierParity(ai, [A]);
+  });
+
+  /** The headline still sums the Breakdown's own top-tier rows. */
+  function expectTopTierParity(r: FactorExposureSummaryRow, ids: number[]) {
+    const topSum = getAllocationByDimension(db, r.factor as FactorColumn, ids)
+      .filter((b) => ["High", "Very High", "International", "Yes"].includes(b.group_name))
+      .reduce((s, b) => s + b.exposure_pct!, 0);
+    expect(r.topNetPct!).toBeCloseTo(topSum, 9);
+  }
+
+  it("legs carry their estimate flag (T-R9)", () => {
+    // ZZGGG has no IBKR volatility: its unpriced call uses the 30% default.
+    const ggg = sec("ZZGGG");
+    price(ggg, 100);
+    hold(A, ggg, 100);
+    factors(ggg, { ai_exposure: "High" });
+    const call = opt("ZZGGG", "C", 100);
+    hold(A, call, 1);
+    // ZZHHH has a securities row but no price: the market-value fallback.
+    const hhh = sec("ZZHHH");
+    factors(hhh, { ai_exposure: "High" });
+    const put = opt("ZZHHH", "P", 50);
+    price(put, 5);
+    hold(A, put, 1);
+    netWorth(A, 20_000);
+
+    const ai = row(getFactorExposureSummary(db, [A]), "ai_exposure");
+    const g = name(ai, "ZZGGG");
+    expect(g.legs.map((l) => [l.securityId, l.estimate])).toEqual([
+      [ggg, null],
+      [call, "default-volatility"],
+    ]);
+    const h = name(ai, "ZZHHH");
+    expect(h.securityId).toBe(hhh);
+    expect(h.legs).toEqual([
+      { securityId: put, label: formatCompactOptionSymbol(occ("ZZHHH", "P", 50)), netPct: close(-6.25), estimate: "no-underlying-price" },
+    ]);
+  });
+
+  it("an unmeasurable fund in the tier is counted, not listed (T-R10)", () => {
+    const inv = stock("ZZINV", 10, "High", A, { type: "ETF", name: "ZZ UltraPro Short Fund" }); // no factor
+    hold(B, inv, 5); // a second account: still one security
+    stock("ZZSTK", 100, "High"); // +10,000
+    netWorth(A, 20_000);
+    netWorth(B, 1_000);
+
+    const ai = row(getFactorExposureSummary(db, [A, B]), "ai_exposure");
+    expect(ai.topUnmodelledCount).toBe(1);
+    expect(ai.topNames.map((n) => n.symbol)).toEqual(["ZZSTK"]);
+    expect(ai.topLongPct).toBeCloseTo(10_000 / 21_000 * 100, 9);
+    // A factor where the fund is not rated top tier does not count it.
+    expect(row(getFactorExposureSummary(db, [A, B]), "cyclical").topUnmodelledCount).toBe(0);
+  });
+
+  it("topTierLevels lists present top-tier levels, highest first", () => {
+    const aaa = stock("ZZAAA", 10, "High");
+    const bbb = stock("ZZBBB", 10, "Very High");
+    db.prepare("UPDATE security_factors SET international_exposure = 'International' WHERE security_id = ?").run(aaa);
+    db.prepare("UPDATE security_factors SET international_exposure = 'Moderate' WHERE security_id = ?").run(bbb);
+    netWorth(A, 10_000);
+
+    const s = getFactorExposureSummary(db, [A]);
+    expect(row(s, "ai_exposure").topTierLevels).toEqual(["Very High", "High"]);
+    expect(row(s, "international_exposure").topTierLevels).toEqual(["International"]);
+    expect(row(s, "cyclical").topTierLevels).toEqual([]);
+    expect(row(s, "cyclical").topNames).toEqual([]);
+    expect(row(s, "cyclical").topGrossPct).toBe(0);
   });
 });
 
