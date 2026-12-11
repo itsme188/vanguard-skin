@@ -32,4 +32,34 @@ describe("FactorSummaryStrip source pins", () => {
   it("hand-writes no tint pairs or faded status text", () => {
     expect(src).not.toMatch(/bg-up\/\d+ text-up|text-up\/\d+/);
   });
+  it("Net and Gross are equal headline figures", () => {
+    const map = anchorIndex(src, "summary.factors.map");
+    const tail = src.slice(map);
+    expect(tail).toMatch(/>\s*Net\s*</);
+    expect(tail).toMatch(/>\s*Gross\s*</);
+    expect(tail).toMatch(/text-2xl font-semibold[^"]*"[^>]*>\s*<Pct value=\{view\.headlinePct\}/);
+    expect(tail).toMatch(/text-2xl font-semibold[^"]*"[^>]*>\s*<Pct value=\{view\.grossPct\}/);
+    expect(src.split("view.headlineCaption").length - 1).toBe(1);
+  });
+  it("split reads long · hedges, hedges in text-down", () => {
+    expect(src).toContain("long ");
+    expect(src).toContain(" · hedges ");
+    expect(src).toMatch(/<Pct value=\{view\.split\.hedgePct\}[^>]*className="text-down"/);
+    expect(src.replace("outline-offset-2", "")).not.toContain("offset");
+  });
+  it("fund hedges get their own line", () => {
+    expect(src).toMatch(/of which funds\s*<Pct value=\{view\.fundHedgePct\}[^>]*className="text-down"/);
+  });
+  it("the note reads the shared constants", () => {
+    for (const c of ["FUND_IN_FULL_CAPTION", "HEDGE_DEFINITION", "BASE_UNUSABLE_TEXT"]) {
+      expect(src).toContain(c);
+    }
+    expect(src).not.toContain("Hedges & shorts are names");
+    expect(src).not.toContain("A fund counts in full");
+    expect(src).not.toContain("Exposure shares are not shown");
+    expect(src).not.toContain("Net worth not on file");
+  });
+  it("Not rated names its base", () => {
+    expect(src).toMatch(/of this scope(?:'|&apos;)s gross exposure/);
+  });
 });
