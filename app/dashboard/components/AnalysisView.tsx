@@ -410,12 +410,15 @@ export function AnalysisView({
                 title={rowIsDrillable ? "Click to drill down" : undefined}
               >
                 <td className="py-2 pr-4 flex items-center gap-2">
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
-                      sliceColor ? "" : "border border-ink-faint"
-                    }`}
-                    style={sliceColor ? { backgroundColor: sliceColor } : undefined}
-                  />
+                  {/* No donut on a top-tier page, so no slice-colour dot. */}
+                  {!showTopTier && (
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
+                        sliceColor ? "" : "border border-ink-faint"
+                      }`}
+                      style={sliceColor ? { backgroundColor: sliceColor } : undefined}
+                    />
+                  )}
                   {/* A real button inside the cell makes the drill-down
                       reachable by Tab and Enter/Space while the row keeps
                       its table semantics. The click bubbles to the row's
@@ -465,7 +468,7 @@ export function AnalysisView({
       <p className="mt-3 text-xs text-ink-dim">{PERCENT_BASIS.breakdownCaption}</p>
       {exposureSummary && exposureSummary.leveraged_unmodelled_count > 0 && (
         <p className="mt-1 text-xs text-ink-dim">
-          Left out of Net exp % and the Net exposure badge:{" "}
+          {showTopTier ? "Left out of Net exp %:" : "Left out of Net exp % and the Net exposure badge:"}{" "}
           <Count value={exposureSummary.leveraged_unmodelled_count} /> leveraged or
           inverse fund(s) with no known leverage factor. Their value stays in Value and %.
         </p>

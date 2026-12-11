@@ -4,6 +4,7 @@ import {
   FUND_IN_FULL_CAPTION,
   HEDGE_DEFINITION,
   NOT_PROTECTION_TEXT,
+  UNMEASURED_SUFFIX,
   factorSummaryCountLines,
   factorTileView,
   factorTopTierPanelView,
@@ -198,7 +199,12 @@ describe("factorTopTierPanelView", () => {
       base,
     );
     expect(v.state).toBe("unmeasured");
-    expect(v.stateText).toBe("2 positions rated in this tier could not be measured and are left out.");
+    // The count is never baked into plain text (privacy): the panel renders
+    // <Count> + UNMEASURED_SUFFIX, so stateText is null here.
+    expect(v.stateText).toBeNull();
+    expect(UNMEASURED_SUFFIX).toBe(
+      "positions rated in this tier could not be measured and are left out.",
+    );
     expect(v.unmodelledCount).toBe(2);
   });
   it("ok state carries counts and figures", () => {

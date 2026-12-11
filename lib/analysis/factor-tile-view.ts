@@ -19,6 +19,13 @@ export const BASE_UNUSABLE_TEXT =
   "Exposure shares are not shown: net worth is missing, zero, negative, or too small next to gross exposure.";
 export const NOT_PROTECTION_TEXT =
   "This is exposure at today's delta, not protection in a sell-off.";
+/**
+ * T-R10: the words after the count of unmeasured positions. The count is never
+ * baked into a string (it must go through <Count> for privacy): render
+ * <Count value={unmodelledCount} /> + " " + UNMEASURED_SUFFIX.
+ */
+export const UNMEASURED_SUFFIX =
+  "positions rated in this tier could not be measured and are left out.";
 
 /** The top-tier levels present, highest first, joined by " and "; null when none. */
 function tierLevelsText(levels: string[]): string | null {
@@ -137,6 +144,7 @@ export interface TopTierListGroup {
 export interface FactorTopTierPanelView {
   title: string;
   state: "ok" | "base-unusable" | "empty" | "unmeasured";
+  /** Null for "ok" and for "unmeasured" (that sentence carries a count: see UNMEASURED_SUFFIX). */
   stateText: string | null;
   netPct: number | null;
   grossPct: number | null;
@@ -199,7 +207,6 @@ export function factorTopTierPanelView(
     stateText = `No positions ${tierCaption(row.topTierLevels)} in this scope.`;
   } else if (!hasNames) {
     state = "unmeasured";
-    stateText = `${unmodelledCount} positions rated in this tier could not be measured and are left out.`;
   }
 
   // Without a usable base no name has a sign: build no lists, the state text

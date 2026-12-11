@@ -85,3 +85,27 @@ describe("Factor page top-tier layout", () => {
     expect(table).toContain("PERCENT_BASIS.breakdownCaption");
   });
 });
+
+// Fix round 1: on a top-tier page there is no donut, so the Breakdown inside
+// the details carries no slice-colour dot and its leveraged note does not name
+// the hidden Net exposure badge. Every other page keeps both, as before.
+describe("Breakdown leftovers on a top-tier page", () => {
+  const table = view.slice(
+    anchorIndex(view, "const breakdownTable"),
+    anchorIndex(view, "const dimensionPills"),
+  );
+
+  it("the slice-colour dot renders only when showTopTier is false", () => {
+    const dot = anchorIndex(table, "w-2.5 h-2.5 rounded-full");
+    const before = table.slice(Math.max(0, dot - 200), dot);
+    expect(before).toMatch(/\{!showTopTier && \(\s*<span\s+className=\{`$/);
+    expect(table.split("w-2.5 h-2.5 rounded-full").length - 1).toBe(1);
+  });
+
+  it("the leveraged note names the badge only when the badge is on screen", () => {
+    expect(table).toContain(
+      '{showTopTier ? "Left out of Net exp %:" : "Left out of Net exp % and the Net exposure badge:"}{" "}',
+    );
+    expect(table.split("Net exposure badge").length - 1).toBe(1);
+  });
+});

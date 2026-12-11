@@ -43,6 +43,7 @@ describe("FactorTopTierPanel source pins", () => {
     expect(src.slice(nullBranch, nullBranch + 400)).toContain("<EmptySection");
     expect(src).toContain('view.state !== "ok"');
     expect(src).toContain("view.stateText");
+    expect(src).toContain('view.state === "unmeasured"');
   });
 
   it("prints the four headline figures, Net and Gross largest", () => {
@@ -90,8 +91,12 @@ describe("FactorTopTierPanel source pins", () => {
   it("counts zero-net and unmeasured names through Count", () => {
     expect(src).toMatch(/<Count value=\{view\.netZeroCount\}/);
     expect(src).toContain("names net to zero");
-    expect(src).toMatch(/<Count value=\{view\.unmodelledCount\}/);
-    expect(src).toContain("positions rated in this tier could not be measured and are left out");
+    // One copy of the unmeasured words (UNMEASURED_SUFFIX), used by both the
+    // empty state and the count line, always after a <Count>.
+    expect(src).not.toContain("could not be measured");
+    const uses = src.match(/<Count value=\{view\.unmodelledCount\} \/>\{" "\}\s*\{UNMEASURED_SUFFIX\}/g) ?? [];
+    expect(uses.length).toBe(2);
+    expect(src.split("UNMEASURED_SUFFIX").length - 1).toBe(3); // import + two uses
   });
 
   it("the title heading never wraps", () => {

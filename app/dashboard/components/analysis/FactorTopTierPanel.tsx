@@ -14,6 +14,7 @@ import {
   FUND_IN_FULL_CAPTION,
   HEDGE_DEFINITION,
   NOT_PROTECTION_TEXT,
+  UNMEASURED_SUFFIX,
   factorTopTierPanelView,
   type TopTierListGroup,
 } from "@/lib/analysis/factor-tile-view";
@@ -118,11 +119,11 @@ export function FactorTopTierPanel({ row, label, baseUsable }: Props) {
 
   if (view.state !== "ok") {
     // The unmeasured sentence carries a count: it goes through <Count> so the
-    // privacy toggle masks it (same words as view.stateText).
+    // privacy toggle masks it (its stateText is null by design).
     const reason =
       view.state === "unmeasured" ? (
         <>
-          <Count value={view.unmodelledCount} /> positions rated in this tier could not be measured and are left out.
+          <Count value={view.unmodelledCount} />{" "}{UNMEASURED_SUFFIX}
         </>
       ) : (
         view.stateText
@@ -180,7 +181,7 @@ export function FactorTopTierPanel({ row, label, baseUsable }: Props) {
           )}
           {view.unmodelledCount > 0 && (
             <li>
-              <Count value={view.unmodelledCount} /> positions rated in this tier could not be measured and are left out
+              <Count value={view.unmodelledCount} />{" "}{UNMEASURED_SUFFIX}
             </li>
           )}
         </ul>

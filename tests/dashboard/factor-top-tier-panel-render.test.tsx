@@ -122,7 +122,7 @@ describe("FactorTopTierPanel render", () => {
     );
     expect(html).toContain("3</span> names net to zero");
     expect(html).toContain(
-      "2</span> positions rated in this tier could not be measured and are left out",
+      "2</span> positions rated in this tier could not be measured and are left out.",
     );
   });
 
@@ -150,8 +150,9 @@ describe("FactorTopTierPanel render", () => {
     const row1 = row({ topNames: [], topUnmodelledCount: 2, topTierLevels: ["High"] });
     const html = render(<FactorTopTierPanel row={row1} label="AI Exposure" baseUsable />);
     expect(html).toContain(
-      "2</span> positions rated in this tier could not be measured and are left out",
+      "2</span> positions rated in this tier could not be measured and are left out.",
     );
+    expect(html).not.toContain("null");
     privacy.on = true;
     const masked = render(<FactorTopTierPanel row={row1} label="AI Exposure" baseUsable />);
     expect(masked).toContain(`${MASK}</span> positions rated in this tier`);
