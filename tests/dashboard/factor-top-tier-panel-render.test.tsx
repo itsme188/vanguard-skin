@@ -144,6 +144,19 @@ describe("FactorTopTierPanel render", () => {
       />,
     );
     expect(html).toContain("No positions rated High in this scope.");
+    expect(html).not.toContain("names net to zero");
+  });
+
+  it("empty because every name nets to zero: count through Count, masked under privacy", () => {
+    const r = row({ topNames: [], topNetZeroCount: 2, topTierLevels: ["High"], topNetPct: 0, topGrossPct: 0 });
+    const html = render(<FactorTopTierPanel row={r} label="AI Exposure" baseUsable />);
+    expect(html).toContain("Every name rated High in this scope nets to zero.");
+    expect(html).not.toContain("No positions");
+    expect(html).toContain("2</span> names net to zero");
+    privacy.on = true;
+    const masked = render(<FactorTopTierPanel row={r} label="AI Exposure" baseUsable />);
+    expect(masked).toContain(`${MASK}</span> names net to zero`);
+    expect(masked).not.toContain("2 names");
   });
 
   it("unmeasured: the count goes through Count and is masked", () => {

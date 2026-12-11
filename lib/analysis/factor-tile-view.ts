@@ -141,6 +141,9 @@ export interface TopTierListGroup {
   names: FactorTopTierName[];
 }
 
+/** The words after the zero-net count (shared by the ok and empty states). */
+export const NET_ZERO_SUFFIX = "names net to zero";
+
 export interface FactorTopTierPanelView {
   title: string;
   state: "ok" | "base-unusable" | "empty" | "unmeasured";
@@ -204,7 +207,10 @@ export function factorTopTierPanelView(
     stateText = BASE_UNUSABLE_TEXT;
   } else if (!hasNames && unmodelledCount === 0) {
     state = "empty";
-    stateText = `No positions ${tierCaption(row.topTierLevels)} in this scope.`;
+    stateText =
+      row.topNetZeroCount > 0
+        ? `Every name ${tierCaption(row.topTierLevels)} in this scope nets to zero.`
+        : `No positions ${tierCaption(row.topTierLevels)} in this scope.`;
   } else if (!hasNames) {
     state = "unmeasured";
   }

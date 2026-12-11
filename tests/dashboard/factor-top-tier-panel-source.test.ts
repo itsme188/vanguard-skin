@@ -90,7 +90,8 @@ describe("FactorTopTierPanel source pins", () => {
 
   it("counts zero-net and unmeasured names through Count", () => {
     expect(src).toMatch(/<Count value=\{view\.netZeroCount\}/);
-    expect(src).toContain("names net to zero");
+    expect(src).not.toContain("names net to zero");
+    expect(src.split("NET_ZERO_SUFFIX").length - 1).toBe(3); // import + ok line + empty state
     // One copy of the unmeasured words (UNMEASURED_SUFFIX), used by both the
     // empty state and the count line, always after a <Count>.
     expect(src).not.toContain("could not be measured");

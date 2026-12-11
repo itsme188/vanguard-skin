@@ -193,6 +193,15 @@ describe("factorTopTierPanelView", () => {
     expect(v.state).toBe("empty");
     expect(v.stateText).toBe("No positions rated in the top tier in this scope.");
   });
+  it("empty because every name nets to zero: says so, not 'No positions'", () => {
+    const v = factorTopTierPanelView(
+      row({ topNames: [], topNetZeroCount: 2, topTierLevels: ["High"] }),
+      base,
+    );
+    expect(v.state).toBe("empty");
+    expect(v.stateText).toBe("Every name rated High in this scope nets to zero.");
+    expect(v.netZeroCount).toBe(2);
+  });
   it("only unmeasurable rows: state unmeasured, never empty (T-R10)", () => {
     const v = factorTopTierPanelView(
       row({ topNames: [], topUnmodelledCount: 2, topTierLevels: ["High"] }),

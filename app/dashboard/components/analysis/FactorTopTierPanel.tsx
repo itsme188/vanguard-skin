@@ -13,6 +13,7 @@ import type {
 import {
   FUND_IN_FULL_CAPTION,
   HEDGE_DEFINITION,
+  NET_ZERO_SUFFIX,
   NOT_PROTECTION_TEXT,
   UNMEASURED_SUFFIX,
   factorTopTierPanelView,
@@ -125,6 +126,11 @@ export function FactorTopTierPanel({ row, label, baseUsable }: Props) {
         <>
           <Count value={view.unmodelledCount} />{" "}{UNMEASURED_SUFFIX}
         </>
+      ) : view.state === "empty" && view.netZeroCount > 0 ? (
+        <>
+          {view.stateText}{" "}
+          <Count value={view.netZeroCount} />{" "}{NET_ZERO_SUFFIX}
+        </>
       ) : (
         view.stateText
       );
@@ -176,7 +182,7 @@ export function FactorTopTierPanel({ row, label, baseUsable }: Props) {
         <ul className="mt-3 space-y-0.5 text-xs text-ink-dim">
           {view.netZeroCount > 0 && (
             <li>
-              <Count value={view.netZeroCount} /> names net to zero
+              <Count value={view.netZeroCount} />{" "}{NET_ZERO_SUFFIX}
             </li>
           )}
           {view.unmodelledCount > 0 && (
