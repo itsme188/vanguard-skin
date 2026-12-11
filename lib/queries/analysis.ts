@@ -793,7 +793,8 @@ function exposurePct(exposure: number, base: number | null): number | null {
  *     it has two or more securities or any option, its legs (one per
  *     security, summed across accounts) with their estimate flags (T-R9);
  *     names that net to zero are counted (T-R11), rows with null exposure in
- *     the tier are counted per security (T-R10);
+ *     the tier are counted per security (T-R10); a cash-equivalent fund
+ *     (exposure 0 by rule) is in none of these, nor in topTierLevels;
  *   - notRatedGrossPct: Σ |exposure| in the Unknown bucket over Σ |exposure|
  *     of every modelled row, so a long and a short cannot cancel (B-R6);
  *   - a row with null exposure (a leveraged or inverse fund with no usable
@@ -876,11 +877,14 @@ export function getFactorExposureSummary(
     }
     gross += Math.abs(exposure);
     const nameKey = exposureNameKey(row);
+    // A cash-equivalent fund carries no exposure by rule: it is not a name
+    // that nets to zero, so it stays out of every top-tier list and level.
+    const isCash = isCashEquivalentSecurity(row);
     for (const f of STRIP_FACTORS) {
       const acc = perFactor.get(f)!;
       const level = row[`bucket_${f}`];
       acc.levels.set(level, (acc.levels.get(level) ?? 0) + exposure);
-      if (isFactorTopTier(level)) {
+      if (isFactorTopTier(level) && !isCash) {
         acc.topLevels.add(level);
         acc.topItems.push({ name: nameKey, exposure });
         addTopTierLeg(acc.topNames, nameKey, row, isOption, exposure, estimate);

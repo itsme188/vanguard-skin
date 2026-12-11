@@ -46,7 +46,12 @@ export interface FactorExposureSummaryRow {
   topNetPct: number | null;
   /** topLongPct − topOffsetPct: Long − Hedges, name-netted (T-R2). */
   topGrossPct: number | null;
-  /** The top-tier levels present in this factor, highest first (FACTOR_SORT_RANK). */
+  /**
+   * The top-tier levels present in this factor, highest first (FACTOR_SORT_RANK).
+   * Includes a level held only by unmeasurable rows (topUnmodelledCount), so the
+   * panel's "unmeasured" state still has a tier caption. A cash-equivalent fund
+   * (no exposure by rule) adds no level.
+   */
   topTierLevels: string[];
   /** Every top-tier name whose net is not zero (T-R11), unsorted. */
   topNames: FactorTopTierName[];
