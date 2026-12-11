@@ -102,6 +102,13 @@ describe("Breakdown leftovers on a top-tier page", () => {
     expect(table.split("w-2.5 h-2.5 rounded-full").length - 1).toBe(1);
   });
 
+  it("the caption names the badge only when the badge is on screen", () => {
+    expect(table).toContain(
+      '<p className="mt-3 text-xs text-ink-dim">{showTopTier ? PERCENT_BASIS.breakdownCaptionTopTier : PERCENT_BASIS.breakdownCaption}</p>',
+    );
+    expect(table.split("PERCENT_BASIS.breakdownCaption").length - 1).toBe(2); // ...TopTier and the plain one
+  });
+
   it("the leveraged note names the badge only when the badge is on screen", () => {
     expect(table).toContain(
       '{showTopTier ? "Left out of Net exp %:" : "Left out of Net exp % and the Net exposure badge:"}{" "}',

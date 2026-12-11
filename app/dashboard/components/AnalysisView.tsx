@@ -465,7 +465,7 @@ export function AnalysisView({
         </table>
         </ScrollFade>
       </div>
-      <p className="mt-3 text-xs text-ink-dim">{PERCENT_BASIS.breakdownCaption}</p>
+      <p className="mt-3 text-xs text-ink-dim">{showTopTier ? PERCENT_BASIS.breakdownCaptionTopTier : PERCENT_BASIS.breakdownCaption}</p>
       {exposureSummary && exposureSummary.leveraged_unmodelled_count > 0 && (
         <p className="mt-1 text-xs text-ink-dim">
           {showTopTier ? "Left out of Net exp %:" : "Left out of Net exp % and the Net exposure badge:"}{" "}

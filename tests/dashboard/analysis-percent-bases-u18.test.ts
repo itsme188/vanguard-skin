@@ -49,6 +49,14 @@ describe("percent basis labels are wired into each card", () => {
     expect(s).toContain("PERCENT_BASIS.positionRiskWeightCaption");
     expect(s).toContain("PERCENT_BASIS.positionRiskWeight");
   });
+  it("the top-tier Breakdown caption is the same sentence minus the badge clause", () => {
+    const clause = ", the same base as the Net exposure badge";
+    expect(PERCENT_BASIS.breakdownCaption).toContain(clause);
+    expect(PERCENT_BASIS.breakdownCaptionTopTier).toBe(
+      PERCENT_BASIS.breakdownCaption.replace(clause, ""),
+    );
+    expect(PERCENT_BASIS.breakdownCaptionTopTier).not.toMatch(/badge/i);
+  });
   it("strings are non-empty and distinct per basis", () => {
     expect(PERCENT_BASIS.breakdown).not.toBe(PERCENT_BASIS.concentration);
     expect(PERCENT_BASIS.positionRiskWeight).toMatch(/long/);

@@ -11,6 +11,13 @@ export const PERCENT_BASIS = {
   breakdownExposure: "% of net worth",
   breakdownCaption:
     "Breakdown: % is of net holdings value (longs minus shorts, no broker cash); none is shown when that is zero or negative. Net exp % is delta-adjusted exposure over net worth (holdings plus cash, the Portfolio strip's figure), the same base as the Net exposure badge; money-market funds count as no exposure, and none is shown when net worth is not on file or is 5% of gross exposure or less.",
+  /**
+   * The same caption on a strip factor's top-tier page, where the Breakdown
+   * sits in a details and no Net exposure badge is on screen: the badge
+   * clause is left out.
+   */
+  breakdownCaptionTopTier:
+    "Breakdown: % is of net holdings value (longs minus shorts, no broker cash); none is shown when that is zero or negative. Net exp % is delta-adjusted exposure over net worth (holdings plus cash, the Portfolio strip's figure); money-market funds count as no exposure, and none is shown when net worth is not on file or is 5% of gross exposure or less.",
   /** Concentration: sum of absolute market values, per position (not delta exposure). */
   concentration: "% of gross market value",
   concentrationCaption:
