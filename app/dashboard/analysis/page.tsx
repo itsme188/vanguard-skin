@@ -446,6 +446,7 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
         factorHeatmap={factorHeatmap}
         factorCoverage={factorCoverage}
         creditRatingAvailable={creditRatingAvailable}
+        factorSummary={factorSummary ?? null}
       />
 
       {/* ── Moved off Today by live print v2 (spec §4.6): the two market-wide

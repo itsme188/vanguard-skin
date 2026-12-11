@@ -13,7 +13,8 @@ import type {
   FactorHeatmapRow,
   FactorCoverage,
 } from "@/lib/queries/analysis";
-import { FACTOR_LABELS, type FactorColumn, FACTOR_COLUMNS } from "@/lib/factors";
+import { FACTOR_LABELS, type FactorColumn, FACTOR_COLUMNS, STRIP_FACTORS } from "@/lib/factors";
+import type { FactorExposureSummary } from "@/lib/analysis/factor-summary-types";
 import type { PortfolioExposureSummary } from "@/lib/compute/exposure";
 import { RiskMetrics } from "./RiskMetrics";
 import { ScrollFade } from "./ScrollFade";
@@ -29,6 +30,7 @@ import { usePrivacy } from "@/lib/privacy/context";
 import { FactorModeCard } from "./analysis/FactorModeCard";
 import { ClassificationCard } from "./analysis/ClassificationCard";
 import { DrillDownPanel } from "./analysis/DrillDownPanel";
+import { FactorTopTierPanel } from "./analysis/FactorTopTierPanel";
 import type { DrillDownFilter } from "@/lib/queries/drill-down";
 import { isDrillableDimension } from "@/lib/analysis/drillable-dimensions";
 import {
@@ -219,6 +221,8 @@ interface AnalysisViewProps {
   factorCoverage?: FactorCoverage;
   /** False while no holding in scope carries a credit rating — hides the pill. */
   creditRatingAvailable?: boolean;
+  /** The strip's factor summary; null or absent = it failed to load (T-R7). */
+  factorSummary?: FactorExposureSummary | null;
 }
 
 // ─── Component ───────────────────────────────────────────────────
@@ -276,12 +280,20 @@ export function AnalysisView({
   factorHeatmap,
   factorCoverage,
   creditRatingAvailable = true,
+  factorSummary = null,
 }: AnalysisViewProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isPrivate } = usePrivacy();
   const [drillFilter, setDrillFilter] = useState<DrillDownFilter | null>(null);
   const isFactorMode = currentMode === "factors";
+  // T-R7: a strip factor's page always takes the top-tier layout, whether or
+  // not the summary loaded; a missing row shows the panel's load failure and
+  // never restores the old view. Growth vs Value and Classification keep it.
+  const showTopTier = isFactorMode && STRIP_FACTORS.includes(currentDimension as FactorColumn);
+  const topTierRow = showTopTier
+    ? (factorSummary?.factors.find((r) => r.factor === currentDimension) ?? null)
+    : null;
 
   // Classification trigger — pie slice or breakdown table row.
   // "Other (N)" buckets don't map to a single classification value, skip them.
@@ -335,6 +347,131 @@ export function AnalysisView({
   const donutBook = splitAllocationForDonut(allocation);
   const chartData = donutChartData(donutBook);
   const sliceColors = donutSliceColorByGroup(donutBook);
+
+  // The Breakdown table and its captions. The same markup renders in both
+  // layouts: beside the donut, or folded into a <details> under the top-tier
+  // panel on a strip factor's page (T-R7). Row click-to-drill is unchanged.
+  const breakdownTable = (
+    <>
+      {/* ScrollFade nests INSIDE the vertical scroller: the fade tracks
+          the x-scroller it owns, while the max-h cap keeps vertical
+          scrolling on the outer div. */}
+      <div className="overflow-y-auto max-h-[280px] md:max-h-[380px]">
+        <ScrollFade>
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-edge text-ink-faint">
+              <th className="text-left py-2 pr-4">{getDimensionLabel(currentDimension)}</th>
+              <th className="text-right py-2 pr-4">Value</th>
+              <th className="text-right py-2 pr-4" title={PERCENT_BASIS.breakdown}>
+                %
+              </th>
+              <th
+                className="text-right py-2 pr-4"
+                title={`Delta-adjusted exposure, ${PERCENT_BASIS.breakdownExposure}: options count at delta × underlying notional (puts negative), a leveraged or inverse fund at its factor, so this is what actually moves with the market`}
+              >
+                Net exp %
+              </th>
+              <th className="text-right py-2">Positions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {allocation.map((row) => {
+              // "Other (N)" is only ever minted by bucketAllocation() for
+              // the pie's chartData, never present in the raw allocation
+              // rows the table iterates — this guard is kept anyway so
+              // the table can never silently regain the advertise-but-no-op
+              // bug if that ever changes, and so the predicate matches the
+              // pie's per-slice gate exactly.
+              const rowIsDrillable =
+                currentDimensionIsDrillable && !row.group_name.startsWith("Other (");
+              // No entry = the row has no slice (a net-short or flat
+              // bucket): it gets a hollow dot, never a slice's colour.
+              const sliceColor = sliceColors.get(row.group_name);
+              // Display-only definition of a catch-all bucket; group_name
+              // itself stays raw (drill-down and donut colours key on it).
+              // Size and Style carry one more: the Not applicable row.
+              const bucketDefinition =
+                geographyBucketDefinition(
+                  currentDimension,
+                  row.group_name,
+                ) ?? notApplicableBucketDefinition(currentDimension, row.group_name);
+              return (
+              <tr
+                key={row.group_name}
+                className={`border-b border-edge/50 ${
+                  rowIsDrillable ? "hover:bg-raised/50 cursor-pointer" : ""
+                }`}
+                onClick={
+                  rowIsDrillable
+                    ? () => handleClassificationDrill(row.group_name)
+                    : undefined
+                }
+                title={rowIsDrillable ? "Click to drill down" : undefined}
+              >
+                <td className="py-2 pr-4 flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
+                      sliceColor ? "" : "border border-ink-faint"
+                    }`}
+                    style={sliceColor ? { backgroundColor: sliceColor } : undefined}
+                  />
+                  {/* A real button inside the cell makes the drill-down
+                      reachable by Tab and Enter/Space while the row keeps
+                      its table semantics. The click bubbles to the row's
+                      own handler, so there is one drill path. */}
+                  <div className="min-w-0">
+                      {rowIsDrillable ? (
+                        <button
+                          type="button"
+                          aria-label={`Drill down into ${row.group_name}`}
+                          className="text-ink text-left rounded cursor-pointer focus-ring"
+                        >
+                          {row.group_name}
+                        </button>
+                      ) : (
+                        <span className="text-ink">{row.group_name}</span>
+                      )}
+                      {bucketDefinition && (
+                        <span className="block text-xs text-ink-dim">
+                          {bucketDefinition}
+                        </span>
+                      )}
+                  </div>
+                </td>
+                <td className="text-right py-2 pr-4 font-mono text-ink-dim">
+                  <PrivateText>{formatMoney(row.total_market_value)}</PrivateText>
+                </td>
+                <td className="text-right py-2 pr-4 font-mono text-ink-dim">
+                  <Pct value={row.percentage} digits={1} />
+                </td>
+                <td
+                  className={`text-right py-2 pr-4 font-mono ${
+                    row.exposure_pct != null && row.exposure_pct < 0 ? "text-down" : "text-ink-dim"
+                  }`}
+                >
+                  <Pct value={row.exposure_pct} digits={1} />
+                </td>
+                <td className="text-right py-2 font-mono text-ink-faint">
+                  <Count value={row.position_count} />
+                </td>
+              </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        </ScrollFade>
+      </div>
+      <p className="mt-3 text-xs text-ink-dim">{PERCENT_BASIS.breakdownCaption}</p>
+      {exposureSummary && exposureSummary.leveraged_unmodelled_count > 0 && (
+        <p className="mt-1 text-xs text-ink-dim">
+          Left out of Net exp % and the Net exposure badge:{" "}
+          <Count value={exposureSummary.leveraged_unmodelled_count} /> leveraged or
+          inverse fund(s) with no known leverage factor. Their value stays in Value and %.
+        </p>
+      )}
+    </>
+  );
 
   const dimensionPills: AllocationDimension[] = isFactorMode
     ? FACTOR_ORDER
@@ -425,245 +562,147 @@ export function AnalysisView({
         </div>
       </div>
 
-      {/* Main content: chart + table side by side */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Pie Chart */}
-        <div className="bg-panel border border-edge rounded-lg p-4">
-          <h3 className="text-sm font-medium text-ink mb-4">
-            Allocation by {getDimensionLabel(currentDimension)}
-          </h3>
-          {chartData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={360}>
-              <PieChart>
-                <Pie
-                  data={chartData}
-                  dataKey="total_market_value"
-                  nameKey="group_name"
-                  cx="50%"
-                  cy="50%"
-                  innerRadius={80}
-                  outerRadius={140}
-                  paddingAngle={1}
-                  onClick={
-                    currentDimensionIsDrillable
-                      ? (data: { group_name?: string } | undefined) => {
-                          if (data?.group_name) handleClassificationDrill(data.group_name);
-                        }
-                      : undefined
-                  }
-                  style={{ cursor: currentDimensionIsDrillable ? "pointer" : "default" }}
-                >
-                  {chartData.map((entry, i) => (
-                    <Cell
-                      key={entry.group_name || `cell-${i}`}
-                      fill={getSliceColor(i, entry.group_name)}
-                      style={{
-                        cursor:
-                          currentDimensionIsDrillable && !entry.group_name.startsWith("Other (")
-                            ? "pointer"
-                            : "default",
-                      }}
-                    />
-                  ))}
-                </Pie>
-                <Tooltip
-                  // `name` is the slice's own bucket (the Pie's nameKey) —
-                  // passing it through names every arc, "Other (N)" included.
-                  formatter={(value, name) => [<Money key="v" value={Number(value)} />, name]}
-                  contentStyle={{
-                    backgroundColor: "var(--color-panel)",
-                    border: "1px solid var(--color-edge)",
-                    borderRadius: "8px",
-                    color: "var(--color-ink)",
-                  }}
-                  itemStyle={{ color: "var(--color-ink)" }}
-                />
-                <text
-                  x="50%"
-                  y="47%"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="var(--color-ink-faint)"
-                  fontSize={12}
-                >
-                  {donutBook.hasShorts ? "Long" : "Total"}
-                </text>
-                <text
-                  x="50%"
-                  y="55%"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fill="var(--color-ink)"
-                  fontSize={18}
-                  fontWeight={600}
-                  fontFamily="var(--font-geist-mono), monospace"
-                >
-                  {isPrivate ? "•••" : formatMoney(donutBook.longTotal)}
-                </text>
-              </PieChart>
-            </ResponsiveContainer>
-          ) : donutBook.hasShorts ? (
-            <div className="h-[360px] flex items-center justify-center text-ink-faint text-sm">
-              No long exposure to chart: this scope has no long positions.
-            </div>
-          ) : (
-            <div className="h-[360px] flex items-center justify-center text-ink-faint text-sm">
-              No allocation data available.{" "}
-              {isFactorMode ? "Import a factor CSV or run auto-classify." : "Run classification first."}
-            </div>
-          )}
-          {donutBook.hasShorts && (
-            <p className="mt-3 text-xs text-ink-dim">
-              Long-only chart: each slice is a share of the{" "}
-              <Money value={donutBook.longTotal} /> long book. Shorts excluded:{" "}
-              <Money value={donutBook.shortTotal} /> (net{" "}
-              <Money value={donutBook.netTotal} />). A hollow dot in the Breakdown
-              marks a row with no slice. The Breakdown table nets longs and shorts
-              within a row; the chart does not.
-            </p>
-          )}
+      {/* Main content. A strip factor's page (T-R7): the top-tier panel, then
+          the Breakdown folded into a details. Every other page: chart + table
+          side by side, as before */}
+      {showTopTier ? (
+        <div className="space-y-6">
+          <FactorTopTierPanel
+            row={topTierRow}
+            label={FACTOR_LABELS[currentDimension as FactorColumn]}
+            baseUsable={factorSummary != null && factorSummary.base != null}
+          />
+          <details className="bg-panel border border-edge rounded-lg p-4">
+            <summary className="text-sm font-medium text-ink rounded focus-ring">
+              All levels, including those not counted above
+            </summary>
+            <div className="mt-4">{breakdownTable}</div>
+          </details>
         </div>
-
-        {/* Breakdown Table */}
-        <div className="bg-panel border border-edge rounded-lg p-4">
-          <div className="flex items-baseline justify-between mb-4 gap-2 flex-wrap">
-            <h3 className="text-sm font-medium text-ink">Breakdown</h3>
-            {exposureSummary && exposureSummary.net_ratio != null && (
-              <span
-                className="text-xs text-ink-faint"
-                title="Delta-adjusted: stocks at market value (a leveraged or inverse fund times its factor), options at delta × underlying notional (puts negative); money-market funds and broker cash count as no exposure. Net = signed sum; gross = each name netted first (its shares in every account plus its options at delta), then the sizes added, so a covered call shrinks its stock. Both are a share of net worth, the Portfolio strip's figure (holdings plus cash). 100% = fully invested, unlevered."
-              >
-                Net exposure{" "}
-                <span className="font-mono text-ink-dim">
-                  <Pct value={exposureSummary.net_ratio * 100} digits={0} />
-                </span>
-                {" · gross "}
-                <span className="font-mono text-ink-dim">
-                  <Pct value={(exposureSummary.gross_ratio ?? 0) * 100} digits={0} />
-                </span>
-                {" of net worth"}
-              </span>
-            )}
-          </div>
-          {/* ScrollFade nests INSIDE the vertical scroller: the fade tracks
-              the x-scroller it owns, while the max-h cap keeps vertical
-              scrolling on the outer div. */}
-          <div className="overflow-y-auto max-h-[280px] md:max-h-[380px]">
-            <ScrollFade>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-edge text-ink-faint">
-                  <th className="text-left py-2 pr-4">{getDimensionLabel(currentDimension)}</th>
-                  <th className="text-right py-2 pr-4">Value</th>
-                  <th className="text-right py-2 pr-4" title={PERCENT_BASIS.breakdown}>
-                    %
-                  </th>
-                  <th
-                    className="text-right py-2 pr-4"
-                    title={`Delta-adjusted exposure, ${PERCENT_BASIS.breakdownExposure}: options count at delta × underlying notional (puts negative), a leveraged or inverse fund at its factor, so this is what actually moves with the market`}
-                  >
-                    Net exp %
-                  </th>
-                  <th className="text-right py-2">Positions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {allocation.map((row) => {
-                  // "Other (N)" is only ever minted by bucketAllocation() for
-                  // the pie's chartData, never present in the raw allocation
-                  // rows the table iterates — this guard is kept anyway so
-                  // the table can never silently regain the advertise-but-no-op
-                  // bug if that ever changes, and so the predicate matches the
-                  // pie's per-slice gate exactly.
-                  const rowIsDrillable =
-                    currentDimensionIsDrillable && !row.group_name.startsWith("Other (");
-                  // No entry = the row has no slice (a net-short or flat
-                  // bucket): it gets a hollow dot, never a slice's colour.
-                  const sliceColor = sliceColors.get(row.group_name);
-                  // Display-only definition of a catch-all bucket; group_name
-                  // itself stays raw (drill-down and donut colours key on it).
-                  // Size and Style carry one more: the Not applicable row.
-                  const bucketDefinition =
-                    geographyBucketDefinition(
-                      currentDimension,
-                      row.group_name,
-                    ) ?? notApplicableBucketDefinition(currentDimension, row.group_name);
-                  return (
-                  <tr
-                    key={row.group_name}
-                    className={`border-b border-edge/50 ${
-                      rowIsDrillable ? "hover:bg-raised/50 cursor-pointer" : ""
-                    }`}
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Pie Chart */}
+          <div className="bg-panel border border-edge rounded-lg p-4">
+            <h3 className="text-sm font-medium text-ink mb-4">
+              Allocation by {getDimensionLabel(currentDimension)}
+            </h3>
+            {chartData.length > 0 ? (
+              <ResponsiveContainer width="100%" height={360}>
+                <PieChart>
+                  <Pie
+                    data={chartData}
+                    dataKey="total_market_value"
+                    nameKey="group_name"
+                    cx="50%"
+                    cy="50%"
+                    innerRadius={80}
+                    outerRadius={140}
+                    paddingAngle={1}
                     onClick={
-                      rowIsDrillable
-                        ? () => handleClassificationDrill(row.group_name)
+                      currentDimensionIsDrillable
+                        ? (data: { group_name?: string } | undefined) => {
+                            if (data?.group_name) handleClassificationDrill(data.group_name);
+                          }
                         : undefined
                     }
-                    title={rowIsDrillable ? "Click to drill down" : undefined}
+                    style={{ cursor: currentDimensionIsDrillable ? "pointer" : "default" }}
                   >
-                    <td className="py-2 pr-4 flex items-center gap-2">
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${
-                          sliceColor ? "" : "border border-ink-faint"
-                        }`}
-                        style={sliceColor ? { backgroundColor: sliceColor } : undefined}
+                    {chartData.map((entry, i) => (
+                      <Cell
+                        key={entry.group_name || `cell-${i}`}
+                        fill={getSliceColor(i, entry.group_name)}
+                        style={{
+                          cursor:
+                            currentDimensionIsDrillable && !entry.group_name.startsWith("Other (")
+                              ? "pointer"
+                              : "default",
+                        }}
                       />
-                      {/* A real button inside the cell makes the drill-down
-                          reachable by Tab and Enter/Space while the row keeps
-                          its table semantics. The click bubbles to the row's
-                          own handler, so there is one drill path. */}
-                      <div className="min-w-0">
-                          {rowIsDrillable ? (
-                            <button
-                              type="button"
-                              aria-label={`Drill down into ${row.group_name}`}
-                              className="text-ink text-left rounded cursor-pointer focus-ring"
-                            >
-                              {row.group_name}
-                            </button>
-                          ) : (
-                            <span className="text-ink">{row.group_name}</span>
-                          )}
-                          {bucketDefinition && (
-                            <span className="block text-xs text-ink-dim">
-                              {bucketDefinition}
-                            </span>
-                          )}
-                      </div>
-                    </td>
-                    <td className="text-right py-2 pr-4 font-mono text-ink-dim">
-                      <PrivateText>{formatMoney(row.total_market_value)}</PrivateText>
-                    </td>
-                    <td className="text-right py-2 pr-4 font-mono text-ink-dim">
-                      <Pct value={row.percentage} digits={1} />
-                    </td>
-                    <td
-                      className={`text-right py-2 pr-4 font-mono ${
-                        row.exposure_pct != null && row.exposure_pct < 0 ? "text-down" : "text-ink-dim"
-                      }`}
-                    >
-                      <Pct value={row.exposure_pct} digits={1} />
-                    </td>
-                    <td className="text-right py-2 font-mono text-ink-faint">
-                      <Count value={row.position_count} />
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            </ScrollFade>
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    // `name` is the slice's own bucket (the Pie's nameKey) —
+                    // passing it through names every arc, "Other (N)" included.
+                    formatter={(value, name) => [<Money key="v" value={Number(value)} />, name]}
+                    contentStyle={{
+                      backgroundColor: "var(--color-panel)",
+                      border: "1px solid var(--color-edge)",
+                      borderRadius: "8px",
+                      color: "var(--color-ink)",
+                    }}
+                    itemStyle={{ color: "var(--color-ink)" }}
+                  />
+                  <text
+                    x="50%"
+                    y="47%"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="var(--color-ink-faint)"
+                    fontSize={12}
+                  >
+                    {donutBook.hasShorts ? "Long" : "Total"}
+                  </text>
+                  <text
+                    x="50%"
+                    y="55%"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="var(--color-ink)"
+                    fontSize={18}
+                    fontWeight={600}
+                    fontFamily="var(--font-geist-mono), monospace"
+                  >
+                    {isPrivate ? "•••" : formatMoney(donutBook.longTotal)}
+                  </text>
+                </PieChart>
+              </ResponsiveContainer>
+            ) : donutBook.hasShorts ? (
+              <div className="h-[360px] flex items-center justify-center text-ink-faint text-sm">
+                No long exposure to chart: this scope has no long positions.
+              </div>
+            ) : (
+              <div className="h-[360px] flex items-center justify-center text-ink-faint text-sm">
+                No allocation data available.{" "}
+                {isFactorMode ? "Import a factor CSV or run auto-classify." : "Run classification first."}
+              </div>
+            )}
+            {donutBook.hasShorts && (
+              <p className="mt-3 text-xs text-ink-dim">
+                Long-only chart: each slice is a share of the{" "}
+                <Money value={donutBook.longTotal} /> long book. Shorts excluded:{" "}
+                <Money value={donutBook.shortTotal} /> (net{" "}
+                <Money value={donutBook.netTotal} />). A hollow dot in the Breakdown
+                marks a row with no slice. The Breakdown table nets longs and shorts
+                within a row; the chart does not.
+              </p>
+            )}
           </div>
-          <p className="mt-3 text-xs text-ink-dim">{PERCENT_BASIS.breakdownCaption}</p>
-          {exposureSummary && exposureSummary.leveraged_unmodelled_count > 0 && (
-            <p className="mt-1 text-xs text-ink-dim">
-              Left out of Net exp % and the Net exposure badge:{" "}
-              <Count value={exposureSummary.leveraged_unmodelled_count} /> leveraged or
-              inverse fund(s) with no known leverage factor. Their value stays in Value and %.
-            </p>
-          )}
+
+          {/* Breakdown Table */}
+          <div className="bg-panel border border-edge rounded-lg p-4">
+            <div className="flex items-baseline justify-between mb-4 gap-2 flex-wrap">
+              <h3 className="text-sm font-medium text-ink">Breakdown</h3>
+              {exposureSummary && exposureSummary.net_ratio != null && (
+                <span
+                  className="text-xs text-ink-faint"
+                  title="Delta-adjusted: stocks at market value (a leveraged or inverse fund times its factor), options at delta × underlying notional (puts negative); money-market funds and broker cash count as no exposure. Net = signed sum; gross = each name netted first (its shares in every account plus its options at delta), then the sizes added, so a covered call shrinks its stock. Both are a share of net worth, the Portfolio strip's figure (holdings plus cash). 100% = fully invested, unlevered."
+                >
+                  Net exposure{" "}
+                  <span className="font-mono text-ink-dim">
+                    <Pct value={exposureSummary.net_ratio * 100} digits={0} />
+                  </span>
+                  {" · gross "}
+                  <span className="font-mono text-ink-dim">
+                    <Pct value={(exposureSummary.gross_ratio ?? 0) * 100} digits={0} />
+                  </span>
+                  {" of net worth"}
+                </span>
+              )}
+            </div>
+            {breakdownTable}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Mode-specific subcomponents */}
       {isFactorMode ? (

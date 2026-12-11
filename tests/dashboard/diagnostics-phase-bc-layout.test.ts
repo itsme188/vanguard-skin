@@ -27,3 +27,61 @@ describe("Diagnostics phase B/C layout", () => {
     expect(view).toContain('navigate({ mode: "factors", dimension: "ai_exposure" })');
   });
 });
+
+// Task 4 (T-R7): a strip factor's page shows the top-tier panel in place of
+// the donut and the whole-book badge; the Breakdown folds into a details.
+describe("Factor page top-tier layout", () => {
+  const body = view.slice(anchorIndex(view, "export function AnalysisView("));
+
+  it("page passes the factor summary to AnalysisView", () => {
+    const at = anchorIndex(page, "<AnalysisView\n");
+    const end = anchorIndex(page, "/>", at);
+    expect(page.slice(at, end)).toContain("factorSummary=");
+  });
+
+  it("the prop is optional and showTopTier depends only on mode and dimension", () => {
+    expect(view).toMatch(/factorSummary\?: FactorExposureSummary \| null/);
+    const m = view.match(/const showTopTier\s*=\s*([^;]+);/);
+    expect(m).not.toBeNull();
+    expect(m![1].replace(/\s+/g, " ").trim()).toBe(
+      "isFactorMode && STRIP_FACTORS.includes(currentDimension as FactorColumn)",
+    );
+    expect(m![1]).not.toContain("factorSummary");
+  });
+
+  it("renders the panel with the matching row, label and base", () => {
+    expect(body).toMatch(/<FactorTopTierPanel[\s\S]*?row=\{topTierRow\}/);
+    expect(body).toContain("FACTOR_LABELS[");
+    expect(view).toContain("factorSummary.base != null");
+    expect(view).toMatch(/import \{ FactorTopTierPanel \} from "\.\/analysis\/FactorTopTierPanel"/);
+  });
+
+  it("top-tier branch: no donut, no badge, Breakdown inside a closed details", () => {
+    const branch = anchorIndex(body, "{showTopTier ? (");
+    const donut = anchorIndex(body, "Allocation by", branch);
+    const topTier = body.slice(branch, donut);
+    expect(topTier).toContain("<FactorTopTierPanel");
+    expect(topTier).not.toContain("<PieChart");
+    expect(topTier).not.toContain("Net exposure");
+    expect(topTier).toContain("<details");
+    expect(topTier).not.toMatch(/<details[^>]*\bopen\b/);
+    expect(topTier).toMatch(/<summary[^>]*>\s*All levels, including those not counted above\s*<\/summary>/);
+    expect(topTier).toContain("{breakdownTable}");
+  });
+
+  it("other branch keeps today's donut card, badge and table", () => {
+    const branch = anchorIndex(body, "{showTopTier ? (");
+    const rest = body.slice(anchorIndex(body, "Allocation by", branch));
+    expect(rest).toContain("<PieChart");
+    expect(rest).toContain("Net exposure");
+    expect(rest).toContain("{breakdownTable}");
+    expect(rest).toContain('<h3 className="text-sm font-medium text-ink">Breakdown</h3>');
+  });
+
+  it("the Breakdown table keeps its drill handler", () => {
+    const table = body.slice(anchorIndex(body, "const breakdownTable"));
+    expect(table).toContain("onClick={");
+    expect(table).toContain("handleClassificationDrill(row.group_name)");
+    expect(table).toContain("PERCENT_BASIS.breakdownCaption");
+  });
+});
