@@ -2372,3 +2372,34 @@ Owner complaint: too much reads "uncategorized" and the AI factor is not visible
 - **Heatmap direction is opt-in** (`getFactorHeatmap(..., { withDirection: true })`, only the Diagnostics page asks): a row with negative summed exposure shows an "offset" chip; weights, levels, order and `computeMacroFactorTilts` are unchanged (pinned).
 - **Layout (Phase C):** Classification opens on Sector, Factor Exposure on AI Exposure; an explicit `?dimension=` is honoured. Significant Moves and Momentum pulse sit under "Market read-outs" below the owner's own allocation.
 - **Not changed, deliberately:** the macro-theme card, the security page's factor share and the narratives still weigh by market value (a put counts as positive exposure there). Aligning them moves a published ranking; TODO item D1.
+
+## 2026-12-11 (later) — Factor top-tier view
+
+Owner request: for AI exposure, the counted levels are High and Very High, and the net and gross figures should jump out. Plan: `docs/superpowers/plans/2026-12-11-factor-top-tier-view.md` (Codex review: REVISE, 13 findings, all folded or answered in its record). Code: `getFactorExposureSummary` (`lib/queries/analysis.ts`), `lib/analysis/factor-summary-types.ts`, `lib/analysis/factor-tile-view.ts`, `app/dashboard/components/analysis/FactorTopTierPanel.tsx`, `FactorSummaryStrip.tsx`, `AnalysisView.tsx`.
+
+Rulings (all owner-delegated and reversible):
+- **T-R1 Top tier only:** tile and factor page count `isFactorTopTier` rows only. Growth vs Value has no top tier and keeps its old page.
+- **T-R2 Net by name inside the tier:** `exposureNameKey` / `nameNettedExposure`; Long = sum of positive names, Hedges = sum of negative names, Gross = Long minus Hedges. Net is unchanged.
+- **T-R3 A row's tier is its own bucket** (`factorBucketSql`, Breakdown parity): an option rated differently from its underlying is not netted into the stock's line.
+- **T-R4 Two groups:** "Single securities" and "Funds (ETFs and mutual funds)", by the name's own type (an option by its underlying's).
+- **T-R5 Funds count in full under their own rating, and the page says so** (`FUND_IN_FULL_CAPTION`).
+- **T-R6 Words:** Net, Gross, Long, "Hedges & shorts"; `HEDGE_DEFINITION`; `tierCaption(levels)` names the levels present.
+- **T-R7 Layout by capability:** every strip factor gets the panel, no donut, no whole-book badge; the old table sits in a closed details element. A failed summary shows a load-failure state, never the old view.
+- **T-R8 Legs and identity:** a name with two or more securities, or any option leg, shows its legs; an option-only name shows its contract.
+- **T-R9 Estimates marked on the leg:** "est." with a hover reason (assumed volatility, or no underlying price).
+- **T-R10 Unmeasurable positions are counted, never shown as an empty tier** (`topUnmodelledCount`, state `unmeasured`).
+- **T-R11 Exact zero only is hidden and counted:** every other name is listed, so the lists add up to the headline figures.
+- **T-R12 Order:** by net share, ties by symbol; single securities first.
+- **T-R13 Base and its words:** shares are of net worth; when it is unusable, no share prints and `BASE_UNUSABLE_TEXT` says why. Not rated is stated on gross exposure.
+- **T-R14 Empty tier:** "No positions {tier} in this scope."
+
+Change to existing figures: the tile's long and offset were per row; they are now per name. Both shrink by the same amount; net is identical.
+
+Execution rulings:
+- A cash-equivalent fund is never a top-tier name and is not counted as "nets to zero" (it carries no exposure by rule).
+- A base-unusable panel builds no lists (names without a sign under "Long" would mislead).
+- The unmeasured sentence has one copy, with the count through `<Count>`.
+- A top-tier page drops the donut's badge mentions inside the details.
+- Tile Net and Gross wrap instead of touching in narrow tiles (found in the browser check at phone width and with the chat rail open).
+
+Deferred, in TODO D6 to D10: fund look-through, options rated apart from their underlying, "offset" wording, touch access to the estimate reason, a duplicated per-name sum.
