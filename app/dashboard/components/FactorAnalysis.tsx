@@ -315,7 +315,11 @@ export function FactorAnalysisCard({ scope }: { scope?: string }) {
                 onBucketClick={(label) => {
                   // "Other" rollups don't map to a single sector — skip.
                   if (!label || label === "Other") return;
-                  setDrillFilter({ kind: "sector", sector: label });
+                  // The tilt's labels come from the Breakdown's own sector
+                  // split, so the click opens the Breakdown's sector path:
+                  // a "Fixed Income" or "Cash-equivalent funds" bar lists
+                  // the same rows as that Breakdown row (ruling R4).
+                  setDrillFilter({ kind: "classification", dimension: "sector", bucket: label });
                 }}
               />
             )}

@@ -9,6 +9,8 @@ import {
   FACTOR_LABELS,
   FACTOR_LABELS_SHORT,
   FACTOR_SORT_RANK,
+  NOT_APPLICABLE_LEVEL,
+  displayFactorLevel,
   getFactorColor,
   type FactorColumn,
 } from "@/lib/factors";
@@ -34,8 +36,18 @@ export function growthValueCellValue(row: {
   return row.growth_vs_value;
 }
 
-function cellValue(row: FactorHeatmapRow, col: FactorColumn): string | null {
-  return col === "growth_vs_value" ? growthValueCellValue(row) : row[col];
+/**
+ * The level a cell SHOWS. A bond, bond fund or cash fund (the server's
+ * `factor_not_applicable` flag) reads `Not applicable` on the five
+ * company-business factors, ahead of the Blend override (ruling R5). Display
+ * only: the row keeps its stored levels.
+ */
+export function cellValue(
+  row: Pick<FactorHeatmapRow, FactorColumn | "style" | "factor_not_applicable">,
+  col: FactorColumn
+): string | null {
+  const stored = col === "growth_vs_value" ? growthValueCellValue(row) : row[col];
+  return displayFactorLevel(col, stored, row.factor_not_applicable);
 }
 
 /** Get numeric rank for a factor value (higher = more exposure). Null → -1 (always last). */
@@ -254,7 +266,8 @@ export function FactorHeatmap({ rows, onCellClick }: FactorHeatmapProps) {
           { label: "Very High", color: getFactorColor("Very High") },
           { label: "Growth", color: getFactorColor("Growth") },
           { label: "Value", color: getFactorColor("Value") },
-          { label: "Blend / n.a.", color: BLEND_COLOR },
+          { label: "Blend / No", color: BLEND_COLOR },
+          { label: NOT_APPLICABLE_LEVEL, color: getFactorColor(NOT_APPLICABLE_LEVEL) },
         ].map(({ label, color }) => (
           <span
             key={label}

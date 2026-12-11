@@ -55,7 +55,12 @@ export function isCashEquivalentSecurity(sec: {
 
 const SQL_TRIM_CHARS = "char(9)||char(10)||char(13)||' '||char(160)";
 
-function normalizedSql(expr: string): string {
+/**
+ * Lower-cased, trimmed SQL text of `expr` (the trim set above), NULL read as
+ * ''. Exported for the sibling predicate lib/compute/fixed-income-or-cash.ts,
+ * so both twins trim the same characters.
+ */
+export function normalizedSql(expr: string): string {
   return `LOWER(TRIM(COALESCE(${expr}, ''), ${SQL_TRIM_CHARS}))`;
 }
 

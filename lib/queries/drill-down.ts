@@ -39,7 +39,9 @@ import { normalizeSector } from "@/lib/securities/normalize-sector";
 import {
   classificationGroupSql,
   underlyingInheritJoinSql,
-  explodeHoldingByNormalizedSector,
+  explodeHoldingForAnalysisSector,
+  factorBucketSql,
+  factorDisplayLevelSql,
   HOLDING_VALUE_USD_SQL,
   UNMATURED_SECURITY_SQL,
 } from "@/lib/queries/analysis";
@@ -143,9 +145,11 @@ export function getHoldingsInBucket(
     // "sector" is the Analysis breakdown path, so it must follow the same
     // ETF/fund look-through basis as getSectorAllocationWithLookThrough. We
     // therefore fetch the whole scope and split/filter in JS via
-    // explodeHoldingByNormalizedSector below, which also preserves the older own-sector
-    // fallback for bonds/funds such as NULL sector + fund_category
-    // "US Treasury" [qa:analysis-sector-drilldown--us-treasury-row-8-positions-opens-empty-panel].
+    // explodeHoldingForAnalysisSector below: the same own-sector decision
+    // (analysisOwnSector, ruling R4: a cash fund is "Cash-equivalent funds",
+    // a sectorless bond "Fixed Income") so every row the breakdown counted
+    // drills back out of it
+    // [qa:analysis-sector-drilldown--us-treasury-row-8-positions-opens-empty-panel].
     if (filter.dimension === "sector") {
       sectorLookThroughBucket = normalizeSector(filter.bucket) ?? filter.bucket;
     } else {
@@ -153,23 +157,24 @@ export function getHoldingsInBucket(
       filterParams.push(filter.bucket);
     }
   } else if (filter.kind === "sector") {
-    // Distinct from the classification path above: this kind is fed only by
-    // FactorAnalysis.tsx's sector-TILT bucket click, whose labels come from
-    // computeTilts's raw `s.sector` column (falling back to its OWN
-    // "Unclassified" label, never to fund_category — see
-    // lib/compute/factors.ts's buildTilt). It therefore cannot receive a
-    // fund_category-derived label like "US Treasury", so it does not need
-    // SECTOR_OWN_BUCKET_SQL's fallback and is left matching the plain column.
+    // Matches the plain stored column. NOT the Sector tilt's drill path: the
+    // tilt's labels come from the same look-through split as the Breakdown
+    // (buildSectorTilt reads explodeHoldingForAnalysisSector), so
+    // FactorAnalysis.tsx opens a tilt bucket as
+    // `{ kind: "classification", dimension: "sector" }` and a "Fixed Income"
+    // or "Cash-equivalent funds" tilt click lists the Breakdown row's rows
+    // (ruling R4). This kind stays for the API and the chat.
     extraWhere = `AND s.sector = ?`;
     filterParams.push(filter.sector);
   } else if (filter.kind === "factor") {
     if (!FACTOR_COLUMNS.includes(filter.factor)) {
       throw new Error(`unknown factor: ${filter.factor}`);
     }
-    // Same expression the breakdown groups by, 'Unknown' fallback included:
-    // without it the 'Unknown' row (no factor on the security or its
-    // underlying) could never match a NULL and opened an empty panel.
-    extraWhere = `AND COALESCE(sf.${filter.factor}, sf_u.${filter.factor}, 'Unknown') = ?`;
+    // Same expression the breakdown groups by (factorBucketSql, one
+    // fragment), 'Unknown' fallback and the R5 `Not applicable` bucket
+    // included: without it the 'Unknown' row (no factor on the security or
+    // its underlying) could never match a NULL and opened an empty panel.
+    extraWhere = `AND ${factorBucketSql(filter.factor)} = ?`;
     filterParams.push(filter.bucket);
   } else if (filter.kind === "risk") {
     // The universe is decided by computePositionRisk — the SAME call the
@@ -202,7 +207,9 @@ export function getHoldingsInBucket(
     filterParams.push(...rankedPositions.map((p) => p.securityId));
   }
 
-  const factorSelect = FACTOR_COLUMNS.map((f) => `COALESCE(sf.${f}, sf_u.${f}) AS f_${f}`).join(",\n           ");
+  // The drawer's factor tags are DISPLAY: a bond or cash fund shows
+  // `Not applicable` on the five company-business factors (ruling R5).
+  const factorSelect = FACTOR_COLUMNS.map((f) => `${factorDisplayLevelSql(f)} AS f_${f}`).join(",\n           ");
 
   const sql = `
     WITH holdings_cte AS (
@@ -289,13 +296,7 @@ export function getHoldingsInBucket(
     ? rows.flatMap((r) => {
         // Parts arrive merged by normalised sector, so a fund with two
         // vendor names for one sector is ONE row here (and one in the count).
-        const parts = explodeHoldingByNormalizedSector(
-          r.symbol,
-          r.security_type,
-          r.market_value,
-          sectorWeights!,
-          r.sector ?? r.fund_category
-        );
+        const parts = explodeHoldingForAnalysisSector(r, r.market_value, sectorWeights!);
         return parts
           .filter((part) => part.sector === sectorLookThroughBucket)
           .map((part) => ({ ...r, market_value: part.value, sector: part.sector }));

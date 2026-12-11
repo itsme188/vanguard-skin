@@ -42,6 +42,48 @@ export const FACTOR_LABELS_SHORT: Record<FactorColumn, string> = {
   regulatory_risk: "Reg",
 };
 
+/**
+ * The bucket a fixed-income-or-cash holding shows where a measure does not
+ * apply to it (Analysis Diagnostics phase A, rulings R2 and R5): Market Cap
+ * and Style in the Breakdown, and the five company-business factors below.
+ * A display label only: no stored row carries it.
+ */
+export const NOT_APPLICABLE_LEVEL = "Not applicable";
+
+/**
+ * The five factors that describe a company's business and so do not apply to
+ * a bond, a bond fund or a cash fund (ruling R5). Rate Sensitivity, Int'l
+ * Exposure, Cyclicality and Regulatory Risk are NOT here: an emerging-markets
+ * bond fund has real international exposure and credit is cyclical, so those
+ * keep their stored level.
+ */
+export const FIXED_INCOME_NOT_APPLICABLE_FACTORS: ReadonlySet<FactorColumn> = new Set<FactorColumn>([
+  "growth_vs_value",
+  "ai_exposure",
+  "tariff_exposure",
+  "geopolitical_onshoring",
+  "crypto_adjacent",
+]);
+
+/** Does this factor show `Not applicable` for a fixed-income-or-cash holding? */
+export function factorNotApplicableToFixedIncome(factor: FactorColumn): boolean {
+  return FIXED_INCOME_NOT_APPLICABLE_FACTORS.has(factor);
+}
+
+/**
+ * The level a DISPLAY shows for one cell: `Not applicable` when the server
+ * flagged the holding fixed income or cash and the factor is one of the five,
+ * else the stored level. Display only; nothing that computes reads it.
+ */
+export function displayFactorLevel(
+  factor: FactorColumn,
+  stored: string | null,
+  fixedIncomeOrCash: boolean
+): string | null {
+  if (fixedIncomeOrCash && factorNotApplicableToFixedIncome(factor)) return NOT_APPLICABLE_LEVEL;
+  return stored;
+}
+
 /** Standard factor levels ordered from least to most exposure */
 export const STANDARD_LEVELS = ["No", "Low", "Moderate", "High", "Very High"] as const;
 
@@ -65,6 +107,9 @@ export const LEVEL_COLORS: Record<string, string> = {
   // International
   International: "#A78BFA", // violet-400
 
+  // A bond or cash fund on a company-business factor (display only)
+  "Not applicable": "#94A3B8", // slate-400: neutral, lighter than No and Blend
+
   // Fallback
   Unknown: "#334155",      // slate-700
 };
@@ -82,6 +127,7 @@ export const FACTOR_SORT_RANK: Record<string, number> = {
   "Yes": 5,             // crypto binary = Very High equivalent
   "No": 1,
   "Unknown": 0,
+  "Not applicable": -0.5, // lowest: the measure does not apply at all
 };
 
 /** Get display color for a factor value */

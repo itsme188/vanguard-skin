@@ -5,7 +5,12 @@
 
 import type Database from "better-sqlite3";
 import { unmaturedSecuritySql } from "@/lib/db/eastern-day-sql";
-import { FACTOR_COLUMNS, type FactorColumn } from "@/lib/factors";
+import {
+  FACTOR_COLUMNS,
+  NOT_APPLICABLE_LEVEL,
+  factorNotApplicableToFixedIncome,
+  type FactorColumn,
+} from "@/lib/factors";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
 import { accountScopeAndSql, accountScopeCondition } from "@/lib/queries/account-scope-sql";
 import {
@@ -29,7 +34,11 @@ import {
 import { liveOptionExpirationSql } from "@/lib/compute/option-expiry";
 import { marketCapCategoryBucketSql } from "@/lib/securities/normalize-market-cap";
 import { normalizeSector } from "@/lib/securities/normalize-sector";
-import { isCashEquivalentSecurity } from "@/lib/compute/cash-equivalents";
+import {
+  cashEquivalentSecuritySql,
+  isCashEquivalentSecurity,
+} from "@/lib/compute/cash-equivalents";
+import { fixedIncomeOrCashHoldingSql } from "@/lib/compute/fixed-income-or-cash";
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -241,6 +250,72 @@ export function explodeHoldingByNormalizedSector(
   return [...merged.entries()].map(([sector, value]) => ({ sector, value }));
 }
 
+/**
+ * The Sector bucket of a cash-equivalent fund on the Analysis surfaces
+ * (ruling R4, 2026-12-11): the concentration card's own words
+ * (CASH_FUNDS_LABEL in ClassificationCard.tsx, a client file this server
+ * module cannot import; a test pins the two equal).
+ */
+export const ANALYSIS_CASH_FUNDS_SECTOR = "Cash-equivalent funds";
+
+/** A sectorless bond's bucket (explodeHoldingBySector's own fallback word). */
+const FIXED_INCOME_SECTOR = "Fixed Income";
+
+/**
+ * The own sector the Analysis surfaces feed the sector split (ruling R4,
+ * Analysis Diagnostics phase A). ONE decision, read by the Sector Breakdown
+ * (both branches of getSectorAllocationWithLookThrough), the sector
+ * drill-down (lib/queries/drill-down.ts) and the Sector tilt
+ * (lib/compute/factors.ts buildSectorTilt); SQL twin SECTOR_OWN_BUCKET_SQL.
+ *   - a cash-equivalent fund: "Cash-equivalent funds" (never merged into the
+ *     bond row; `explodeHoldingForAnalysisSector` also bypasses its cached
+ *     look-through weights);
+ *   - a Bond: its stored sector when non-blank, else "Fixed Income". The
+ *     fund_category fallback is not read for a bond (the static classifier
+ *     stamps every bond "US Treasury", which made a second bond row);
+ *   - anything else: `sector ?? fund_category`, unchanged.
+ * Cash deploy, scenarios, hedging and exposure-delta do NOT read this: they
+ * call explodeHoldingBySector with their own identity rules.
+ */
+export function analysisOwnSector(sec: {
+  sector: string | null;
+  fund_category: string | null;
+  security_type: string | null;
+}): string | null {
+  if (isCashEquivalentSecurity(sec)) return ANALYSIS_CASH_FUNDS_SECTOR;
+  if ((sec.security_type ?? "").toLowerCase() === "bond") {
+    return sec.sector && sec.sector.trim() !== "" ? sec.sector : FIXED_INCOME_SECTOR;
+  }
+  return sec.sector ?? sec.fund_category;
+}
+
+/**
+ * The Analysis sector split of one holding: a cash-equivalent fund is ONE
+ * "Cash-equivalent funds" part (its cached fund weights, if any, are never
+ * read: explodeHoldingBySector reads weights before the own sector, so the
+ * label alone would not be enough); anything else goes through
+ * explodeHoldingByNormalizedSector with `analysisOwnSector`.
+ */
+export function explodeHoldingForAnalysisSector(
+  sec: {
+    symbol: string;
+    security_type: string | null;
+    fund_category: string | null;
+    sector: string | null;
+  },
+  value: number,
+  weights: Parameters<typeof explodeHoldingBySector>[3]
+): Array<{ sector: string; value: number }> {
+  if (isCashEquivalentSecurity(sec)) return [{ sector: ANALYSIS_CASH_FUNDS_SECTOR, value }];
+  return explodeHoldingByNormalizedSector(
+    sec.symbol,
+    sec.security_type,
+    value,
+    weights,
+    analysisOwnSector(sec)
+  );
+}
+
 // ─── Query functions ─────────────────────────────────────────────
 
 /**
@@ -269,17 +344,26 @@ function isFactorDimension(dim: AllocationDimension): dim is FactorColumn {
 // one of its look-through sectors here) — see SECTOR_OWN_BUCKET_SQL below for
 // the part this map DOES cover: a non-fund holding's (or an unweighted fund's)
 // own bucket, including the sector→fund_category fallback.
+//
+// Since ruling R4 (2026-12-11) it is the twin of `analysisOwnSector` plus that
+// fallback: a cash-equivalent fund is "Cash-equivalent funds"; a bond is its
+// stored sector, else "Fixed Income" (its fund_category is not read); any
+// other row keeps `sector ?? fund_category`, else "Unknown".
 export const SECTOR_OWN_BUCKET_SQL = `CASE
+    WHEN ${cashEquivalentSecuritySql("s")} THEN '${ANALYSIS_CASH_FUNDS_SECTOR}'
+    WHEN LOWER(COALESCE(s.security_type, '')) = 'bond'
+      THEN CASE WHEN TRIM(COALESCE(s.sector, '')) != '' THEN s.sector ELSE '${FIXED_INCOME_SECTOR}' END
     WHEN TRIM(COALESCE(s.sector, s.fund_category, '')) != ''
       THEN COALESCE(s.sector, s.fund_category)
-    WHEN LOWER(COALESCE(s.security_type, '')) = 'bond' THEN 'Fixed Income'
     ELSE 'Unknown'
   END`;
 const CLASSIFICATION_BUCKET_COLUMNS: Partial<Record<AllocationDimension, string>> = {
   fund_category: "COALESCE(s.fund_category, 'Unclassified')",
   // SQL twin of explodeHoldingBySector's non-look-through branch
   // (lib/compute/explode-sector.ts), specifically the `ownSector` decision
-  // getSectorAllocationWithLookThrough feeds it via `r.sector ?? r.fund_category`:
+  // getSectorAllocationWithLookThrough feeds it via `analysisOwnSector` (ruling
+  // R4 adds the cash-fund and bond arms, see above SECTOR_OWN_BUCKET_SQL; the
+  // other rows keep this pre-R4 rule):
   //   JS:  candidate = sector ?? fundCategory   (nullish coalesce — only NULL/
   //                                               undefined fall through; an
   //                                               empty-string sector does NOT
@@ -425,9 +509,53 @@ export function classificationGroupSql(
 ): string {
   const own = classificationBucketSql(dimension, alias);
   if (!dimensionInheritsFromUnderlying(dimension)) return own;
-  return `CASE WHEN LOWER(${alias}.security_type) = 'option'
+  const inherited = `CASE WHEN LOWER(${alias}.security_type) = 'option'
            THEN COALESCE(NULLIF(${normalizedUnderlyingValueSql(dimension, underlyingAlias)}, 'null'), ${own})
            ELSE ${own} END`;
+  if (!NOT_APPLICABLE_DIMENSIONS.includes(dimension)) return inherited;
+  // Ruling R2: a bond, a bond fund or a cash fund (an option through its
+  // underlying) has no market-cap size and no growth/value style. It is
+  // `Not applicable`, ahead of any stored value, and is not a gap.
+  return `CASE WHEN ${fixedIncomeOrCashHoldingSql(alias, underlyingAlias)}
+           THEN '${NOT_APPLICABLE_LEVEL}'
+           ELSE ${inherited} END`;
+}
+
+/**
+ * The classification dimensions where a fixed-income-or-cash holding buckets
+ * as `Not applicable` (ruling R2). Geography and Category are not here: a
+ * Treasury is US, and its category is meaningful.
+ */
+export const NOT_APPLICABLE_DIMENSIONS: ReadonlyArray<AllocationDimension> = [
+  "market_cap_category",
+  "style",
+];
+
+/**
+ * The factor bucket the factor Breakdown groups by AND its drill-down filters
+ * on (one fragment, so a row and its panel never disagree): the stored level
+ * (the security's, else its underlying's, else 'Unknown'). For the five
+ * company-business factors (lib/factors.ts FIXED_INCOME_NOT_APPLICABLE_FACTORS)
+ * a fixed-income-or-cash holding reads `Not applicable` instead (ruling R5).
+ * DISPLAY ONLY: every caller of the factor Breakdown is the Diagnostics page;
+ * getFactorHeatmap and everything that computes keep the stored levels.
+ * Needs aliases `s`, `s_u` (underlyingInheritJoinSql), `sf`, `sf_u`.
+ */
+export function factorBucketSql(factor: FactorColumn): string {
+  return withFactorNotApplicable(factor, `COALESCE(sf.${factor}, sf_u.${factor}, 'Unknown')`);
+}
+
+/**
+ * The level a drill-down drawer tag shows: as factorBucketSql, but NULL (no
+ * tag) where no level is stored. Same aliases.
+ */
+export function factorDisplayLevelSql(factor: FactorColumn): string {
+  return withFactorNotApplicable(factor, `COALESCE(sf.${factor}, sf_u.${factor})`);
+}
+
+function withFactorNotApplicable(factor: FactorColumn, stored: string): string {
+  if (!factorNotApplicableToFixedIncome(factor)) return stored;
+  return `CASE WHEN ${fixedIncomeOrCashHoldingSql("s", "s_u")} THEN '${NOT_APPLICABLE_LEVEL}' ELSE ${stored} END`;
 }
 
 /** The join `classificationGroupSql`'s inheritance CASE needs in scope. */
@@ -455,7 +583,7 @@ export function getAllocationByDimension(
   // For factor dimensions, use COALESCE(direct factor, underlying's factor, 'Unknown')
   const needsFactorJoin = isFactorDimension(dimension);
   const groupExpr = needsFactorJoin
-    ? `COALESCE(sf.${dimension}, sf_u.${dimension}, 'Unknown')`
+    ? factorBucketSql(dimension)
     : classificationGroupSql(dimension);
 
   const underlyingJoin =
@@ -601,8 +729,10 @@ function holdingsShare(value: number, total: number): number | null {
  * Sector allocation with ETF look-through. Pulls per-security rows, then
  * splits each fund's market value across sectors via explodeHoldingBySector
  * (single source — also used by cash-deploy). Funds without cached weights
- * fall back to `sector ?? fund_category` (the pre-look-through COALESCE
- * semantics); sectorless bonds bucket as Fixed Income.
+ * fall back to their own sector through `analysisOwnSector` (ruling R4): a
+ * cash-equivalent fund is one "Cash-equivalent funds" part (cached weights
+ * not read), a bond is its stored sector else Fixed Income, anything else
+ * `sector ?? fund_category`.
  *
  * position_count is the count of DISTINCT securities with a part in that
  * sector bucket: a name held in two accounts counts once, and a fund's parts
@@ -680,31 +810,29 @@ function getSectorAllocationWithLookThrough(
     // Null: a flagged fund with no usable factor. Its value still splits
     // into its sectors; its exposure is left out and counted there.
     const rowExposure = resolveBookRowExposure(r, optionExposures);
-    const parts = explodeHoldingByNormalizedSector(
-      r.symbol,
-      r.security_type,
-      r.mv,
-      weights,
-      r.sector ?? r.fund_category
-    );
+    const parts = explodeHoldingForAnalysisSector(r, r.mv, weights);
     // A row valued at zero (no close, no cost basis) can still carry
     // exposure: an option whose underlying is priced has a delta. Its value
     // parts are all zero, so they cannot carry a share of that exposure;
     // split the EXPOSURE itself instead, an option through its underlying
     // (look-through weights and sector), so the Breakdown's net-exposure
     // column always sums to the badge's net (fix 12, 2026-11-24).
+    // The own-sector decision is analysisOwnSector's (ruling R4), applied to
+    // the identity being split: an option's underlying (its type and fund
+    // category; the sector chain unchanged), else the row itself.
     const isOptionRow = (r.security_type ?? "").toLowerCase() === "option";
+    const exposureIdentity =
+      isOptionRow && r.underlying_row_symbol
+        ? {
+            symbol: r.underlying_row_symbol,
+            security_type: r.underlying_security_type,
+            fund_category: r.underlying_fund_category,
+            sector: r.sector ?? r.fund_category ?? r.underlying_row_sector,
+          }
+        : r;
     const exposureParts =
       r.mv === 0 && rowExposure !== null && rowExposure !== 0
-        ? explodeHoldingByNormalizedSector(
-            isOptionRow && r.underlying_row_symbol ? r.underlying_row_symbol : r.symbol,
-            isOptionRow && r.underlying_row_symbol ? r.underlying_security_type : r.security_type,
-            rowExposure,
-            weights,
-            r.sector ??
-              r.fund_category ??
-              (isOptionRow ? r.underlying_row_sector ?? r.underlying_fund_category : null)
-          )
+        ? explodeHoldingForAnalysisSector(exposureIdentity, rowExposure, weights)
         : null;
     if (exposureParts) {
       for (const part of exposureParts) {
@@ -1095,6 +1223,15 @@ export interface FactorHeatmapRow {
    * feeds weights or tilts, which keep reading growth_vs_value.
    */
   style: string | null;
+  /**
+   * True when the holding is fixed income or cash (lib/compute/
+   * fixed-income-or-cash.ts; an option through its underlying). The levels
+   * above stay the STORED ones (computeMacroFactorTilts, the factor share
+   * view and the narratives read them); only the DISPLAY shows
+   * `Not applicable` for the five company-business factors, through
+   * displayFactorLevel (lib/factors.ts). Ruling R5.
+   */
+  factor_not_applicable: boolean;
 }
 
 export interface FactorCoverage {
@@ -1149,7 +1286,8 @@ export function getFactorHeatmap(
         COALESCE(sf.crypto_adjacent, sf_u.crypto_adjacent) AS crypto_adjacent,
         COALESCE(sf.regulatory_risk, sf_u.regulatory_risk) AS regulatory_risk,
         COALESCE(sf.factor_source, sf_u.factor_source) AS factor_source,
-        COALESCE(NULLIF(s.style, 'null'), NULLIF(s_u.style, 'null')) AS style
+        COALESCE(NULLIF(s.style, 'null'), NULLIF(s_u.style, 'null')) AS style,
+        MAX(CASE WHEN ${fixedIncomeOrCashHoldingSql("s", "s_u")} THEN 1 ELSE 0 END) AS factor_not_applicable
       FROM latest_holdings h
       JOIN securities s ON s.id = h.security_id
       LEFT JOIN latest_prices lp ON lp.security_id = h.security_id
@@ -1178,6 +1316,7 @@ export function getFactorHeatmap(
       regulatory_risk: string | null;
       factor_source: string | null;
       style: string | null;
+      factor_not_applicable: number;
     }>;
 
   const totalValue = rows.reduce((sum, r) => sum + r.market_value, 0);
@@ -1200,6 +1339,7 @@ export function getFactorHeatmap(
     regulatory_risk: r.regulatory_risk,
     factor_source: r.factor_source,
     style: r.style,
+    factor_not_applicable: r.factor_not_applicable === 1,
   }));
 }
 

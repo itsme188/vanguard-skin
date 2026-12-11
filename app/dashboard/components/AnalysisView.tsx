@@ -31,7 +31,11 @@ import { ClassificationCard } from "./analysis/ClassificationCard";
 import { DrillDownPanel } from "./analysis/DrillDownPanel";
 import type { DrillDownFilter } from "@/lib/queries/drill-down";
 import { isDrillableDimension } from "@/lib/analysis/drillable-dimensions";
-import { PERCENT_BASIS, geographyBucketDefinition } from "@/lib/analysis/percent-bases";
+import {
+  PERCENT_BASIS,
+  geographyBucketDefinition,
+  notApplicableBucketDefinition,
+} from "@/lib/analysis/percent-bases";
 import {
   PieChart, Pie, Cell, Tooltip, ResponsiveContainer,
 } from "recharts";
@@ -578,10 +582,12 @@ export function AnalysisView({
                   const sliceColor = sliceColors.get(row.group_name);
                   // Display-only definition of a catch-all bucket; group_name
                   // itself stays raw (drill-down and donut colours key on it).
-                  const geographyDefinition = geographyBucketDefinition(
-                    currentDimension,
-                    row.group_name,
-                  );
+                  // Size and Style carry one more: the Not applicable row.
+                  const bucketDefinition =
+                    geographyBucketDefinition(
+                      currentDimension,
+                      row.group_name,
+                    ) ?? notApplicableBucketDefinition(currentDimension, row.group_name);
                   return (
                   <tr
                     key={row.group_name}
@@ -618,9 +624,9 @@ export function AnalysisView({
                           ) : (
                             <span className="text-ink">{row.group_name}</span>
                           )}
-                          {geographyDefinition && (
+                          {bucketDefinition && (
                             <span className="block text-xs text-ink-dim">
-                              {geographyDefinition}
+                              {bucketDefinition}
                             </span>
                           )}
                       </div>

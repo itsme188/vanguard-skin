@@ -56,13 +56,14 @@ export function classificationMethodLabel(source: string | null | undefined): st
  * What this card's "classified" means, next to the two other figures on the
  * page it gets read against. The card counts SECURITIES that have a recorded
  * category / geography / size / style pass. The Sector breakdown reads the
- * sector field, which has its own source. Portfolio Tilts weigh by VALUE and
- * call a holding with no size or style "Unclassified" even when it is
- * classified here (a bond has a category and a geography, never a size).
+ * sector field, which has its own source. Portfolio Tilts weigh by VALUE.
+ * Since ruling R2/R3 (2026-12-11) a bond, bond fund or cash fund reads
+ * "Not applicable" for size and style in both the Breakdown and the Tilts,
+ * so the Tilts' Unclassified share is only holdings still missing a value.
  * Three measures, so the copy names each one; no figure changes.
  */
 export const CLASSIFICATION_MEASURE_NOTE =
-  "Classified here means a category, geography, size and style pass is on record for the security. Sector comes from a separate source, so the Sector breakdown can place a name this card lists as unclassified. Bonds, cash funds and some other holdings are classified with no size or style, and Portfolio Tilts counts those by value as Unclassified, so the tilts can show an Unclassified share while this card reads 100%.";
+  "Classified here means a category, geography, size and style pass is on record for the security. Sector comes from a separate source, so the Sector breakdown can place a name this card lists as unclassified. Bonds, bond funds and cash funds have no size or style, so the Breakdown and Portfolio Tilts show them as Not applicable. Tilts weigh by value; their Unclassified share is holdings with no size or style on record yet.";
 
 function wireCount(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;

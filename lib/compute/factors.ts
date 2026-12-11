@@ -3,7 +3,13 @@ import { getDailyValuationsCombined, getDailyValuationsForAccounts } from "@/lib
 import { adjustedMarketValueSQL } from "@/lib/valuation";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
 import { FACTOR_COLUMNS, type FactorColumn } from "@/lib/factors";
-import { getFactorHeatmap, explodeHoldingByNormalizedSector, type FactorHeatmapRow } from "@/lib/queries/analysis";
+import {
+  getFactorHeatmap,
+  classificationGroupSql,
+  underlyingInheritJoinSql,
+  explodeHoldingForAnalysisSector,
+  type FactorHeatmapRow,
+} from "@/lib/queries/analysis";
 import { getEtfSectorWeights } from "@/lib/queries/etf-weights";
 import {
   buildFlowAdjustedIndex,
@@ -12,7 +18,6 @@ import {
   fetchGoLiveDatesForScope,
   intervalContainsAnyDate,
 } from "@/lib/compute/flow-adjusted";
-import { normalizeMarketCapCategory } from "@/lib/securities/normalize-market-cap";
 import { issuerSiblings } from "@/lib/securities/issuer-family";
 import { liveOptionExpirationSql } from "@/lib/compute/option-expiry";
 import { todayET } from "@/lib/calendar/date-utils";
@@ -296,6 +301,9 @@ function computeMarketRegression(
 
 // ─── Portfolio Tilts ─────────────────────────────────────────────
 
+/** The Breakdown bucket expression's missing label (classificationGroupSql). */
+const TILT_MISSING_BUCKET = "Unknown";
+
 function computeTilts(
   db: Database.Database,
   accountIds?: number[],
@@ -326,29 +334,30 @@ function computeTilts(
          )
        )
        SELECT
-         s.market_cap_category,
-         s.style,
+         ${classificationGroupSql("market_cap_category")} AS size_bucket,
+         ${classificationGroupSql("style")} AS style_bucket,
+         ${classificationGroupSql("geography")} AS geography_bucket,
          s.sector,
          s.symbol,
          s.security_type,
          s.fund_category,
-         s.geography,
          ${adjustedMarketValueSQL("lh.total_qty", "COALESCE(lp.close_price, 0)", "s.security_type", "s.multiplier", "COALESCE(fx.usd_per_unit, 1)")} AS market_value
        FROM latest_holdings lh
        JOIN securities s ON s.id = lh.security_id
+       ${underlyingInheritJoinSql()}
        LEFT JOIN latest_prices lp ON lp.security_id = lh.security_id
        LEFT JOIN fx_rates fx ON fx.currency = s.currency
        WHERE COALESCE(lp.close_price, 0) > 0
          AND ${liveOptionExpirationSql("s", asOfDate ?? todayET())}`
     )
     .all(...accountParams) as {
-    market_cap_category: string | null;
-    style: string | null;
+    size_bucket: string | null;
+    style_bucket: string | null;
+    geography_bucket: string | null;
     sector: string | null;
     symbol: string;
     security_type: string | null;
     fund_category: string | null;
-    geography: string | null;
     market_value: number;
   }[];
 
@@ -361,6 +370,15 @@ function computeTilts(
     return { sizeTilt: null, styleTilt: null, sectorTilt: null, geographyTilt: null };
   }
 
+  // Size, Style and Geography read the Breakdown's own bucket expression
+  // (classificationGroupSql, ruling R3): an option takes its underlying's
+  // value, a legacy bare "Large" folds into "Large Cap", a literal "null" is
+  // missing, and a bond or cash fund is `Not applicable` for size and style
+  // (ruling R2). The Breakdown's missing label ("Unknown") reads as this
+  // card's own word, "Unclassified". Label and coverage are separate: the
+  // 30% guard counts a row as classified when its bucket is a real value or
+  // `Not applicable`, never when it is missing. The tilt's value basis
+  // (prices, long only) is unchanged.
   function buildTilt(
     dimension: string,
     getter: (row: (typeof rows)[0]) => string | null
@@ -370,9 +388,16 @@ function computeTilts(
 
     for (const row of rows) {
       const raw = getter(row);
-      const label = raw && raw.trim() !== "" ? raw : "Unclassified";
+      // A literal "null" in another casing ("NULL") is missing too: the SQL
+      // NULLIF guard matches the lower-case spelling only.
+      const missing =
+        raw == null ||
+        raw.trim() === "" ||
+        raw === TILT_MISSING_BUCKET ||
+        raw.trim().toLowerCase() === "null";
+      const label = missing ? "Unclassified" : raw;
       bucketMap.set(label, (bucketMap.get(label) ?? 0) + row.market_value);
-      if (raw && raw.trim() !== "") classified += row.market_value;
+      if (!missing) classified += row.market_value;
     }
 
     // Don't return tilt if <30% of portfolio is classified
@@ -388,22 +413,14 @@ function computeTilts(
   // Sector tilt: same look-through + normalisation as the Sector Breakdown
   // (getSectorAllocationWithLookThrough), so the row, its drill-down and the
   // tilt bar agree (owner ruling 2026-11-01, item 10). The own-sector
-  // decision is `sector ?? fund_category`, character for character what the
-  // Breakdown and its drill-down SQL twin (SECTOR_OWN_BUCKET_SQL) feed the
-  // helper; narrowing it to funds only must change all three together.
+  // decision is analysisOwnSector's (ruling R4), through the same split the
+  // Breakdown and its drill-down call (explodeHoldingForAnalysisSector).
   function buildSectorTilt(): FactorTilt | null {
     const weights = getEtfSectorWeights(db);
     const bucketMap = new Map<string, number>();
     let classified = 0;
     for (const row of rows) {
-      const ownSector = row.sector ?? row.fund_category;
-      for (const part of explodeHoldingByNormalizedSector(
-        row.symbol,
-        row.security_type,
-        row.market_value,
-        weights,
-        ownSector
-      )) {
+      for (const part of explodeHoldingForAnalysisSector(row, row.market_value, weights)) {
         bucketMap.set(part.sector, (bucketMap.get(part.sector) ?? 0) + part.value);
         if (part.sector !== "Unknown" && part.sector !== "Unclassified") classified += part.value;
       }
@@ -418,25 +435,14 @@ function computeTilts(
   return {
     // Legacy rows can still carry the bare "Large"/"Mid"/"Small" the Claude
     // classification fallback wrote before normalizeMarketCapCategory
-    // existed — without this, the Size tilt repeats the same "Large Cap"
-    // beside "Large" split the Allocation breakdown had
+    // existed; the Breakdown's expression folds them through
+    // marketCapCategoryBucketSql (its SQL twin), and a literal "null" reads
+    // as missing, so the Size tilt never repeats a "Large" beside "Large Cap"
     // [qa:analysis-market-cap--duplicate-size-buckets-and-tilts].
-    //
-    // normalizeMarketCapCategory passes the literal string "null" through
-    // unchanged (it's not a recognized bare-synonym alias — see its own
-    // NULLIF/COALESCE-guard-stays-with-the-caller contract), so without this
-    // extra check a row an AI classify pass stored as the string "null"
-    // (prompt enums include a `null` token, same class of bug documented in
-    // classify-securities.ts's cleanEnumValue) would render a Size tilt
-    // bucket literally labeled "null" instead of folding into
-    // "Unclassified" the way buildTilt already treats a blank/missing value.
-    sizeTilt: buildTilt("Size", (r) => {
-      const normalized = normalizeMarketCapCategory(r.market_cap_category);
-      return normalized && normalized.trim().toLowerCase() === "null" ? null : normalized;
-    }),
-    styleTilt: buildTilt("Style", (r) => r.style),
+    sizeTilt: buildTilt("Size", (r) => r.size_bucket),
+    styleTilt: buildTilt("Style", (r) => r.style_bucket),
     sectorTilt: buildSectorTilt(),
-    geographyTilt: buildTilt("Geography", (r) => r.geography),
+    geographyTilt: buildTilt("Geography", (r) => r.geography_bucket),
   };
 }
 

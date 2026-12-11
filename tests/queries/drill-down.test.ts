@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach } from "vitest";
 import Database from "better-sqlite3";
 import { runMigrations } from "@/lib/db/migrate";
 import { getHoldingsInBucket } from "@/lib/queries/drill-down";
-import { getAllocationByDimension, SECTOR_OWN_BUCKET_SQL } from "@/lib/queries/analysis";
+import {
+  analysisOwnSector,
+  getAllocationByDimension,
+  SECTOR_OWN_BUCKET_SQL,
+} from "@/lib/queries/analysis";
 import { explodeHoldingBySector } from "@/lib/compute/explode-sector";
 
 // Migration 002 seeds: 1=Vanguard Taxable, 2=Vanguard Roth IRA, 3=IBKR.
@@ -353,11 +357,13 @@ describe("panel lists every holding the breakdown row counted", () => {
 // The UI's classification-mode breakdown row click (AnalysisView.tsx's
 // handleClassificationDrill) constructs
 // `{ kind: "classification", dimension: "sector", bucket }` — that is the
-// path under test here. The separate `kind: "sector"` filter is fed only by
-// FactorAnalysis.tsx's sector-TILT bucket click, whose labels come from
-// computeTilts's raw `s.sector` column and never derive from fund_category
-// (see lib/compute/factors.ts's buildTilt), so it cannot receive a
-// "US Treasury"-style derived label and is intentionally left unchanged.
+// path under test here (the Sector tilt's bar click uses it too since
+// ruling R4, 2026-12-11).
+//
+// Ruling R4 (Analysis Diagnostics phase A, 2026-12-11): a bond's fund_category
+// is no longer its sector bucket. A sectorless bond is "Fixed Income" (the
+// "US Treasury" row is gone) and a cash-equivalent fund is
+// "Cash-equivalent funds". The drill-down follows the breakdown either way.
 describe("getHoldingsInBucket sector fallback matches the breakdown's fund_category fallback", () => {
   let db: Database.Database;
 
@@ -395,7 +401,7 @@ describe("getHoldingsInBucket sector fallback matches the breakdown's fund_categ
     runMigrations(db);
   });
 
-  it("a bond with NULL sector and fund_category 'US Treasury' drills under 'US Treasury' via the classification path the UI uses", () => {
+  it("a bond with NULL sector and fund_category 'US Treasury' drills under 'Fixed Income' via the classification path the UI uses", () => {
     const treasuryId = 101;
     seedSecurity(treasuryId, "TSY-A", {
       sector: null,
@@ -407,16 +413,17 @@ describe("getHoldingsInBucket sector fallback matches the breakdown's fund_categ
     const rows = getHoldingsInBucket(db, "all", {
       kind: "classification",
       dimension: "sector",
-      bucket: "US Treasury",
+      bucket: "Fixed Income",
     });
     expect(rows.map((r) => r.symbol)).toEqual(["TSY-A"]);
 
     // The breakdown must actually count this row there too — otherwise this
     // test would only prove the two sides are consistently wrong.
     const breakdown = getAllocationByDimension(db, "sector");
-    const bucket = breakdown.find((b) => b.group_name === "US Treasury");
+    const bucket = breakdown.find((b) => b.group_name === "Fixed Income");
     expect(bucket).toBeDefined();
     expect(bucket!.position_count).toBe(1);
+    expect(breakdown.find((b) => b.group_name === "US Treasury")).toBeUndefined();
   });
 
   it("a stock with sector 'Technology' still drills under 'Technology' and NOT under 'US Treasury'", () => {
@@ -485,6 +492,12 @@ describe("getHoldingsInBucket sector fallback matches the breakdown's fund_categ
       { sector: "", fund_category: "US Treasury", security_type: "Bond" },
       { sector: "   ", fund_category: "US Treasury", security_type: "Bond" },
       { sector: "null", fund_category: null, security_type: "Stock" },
+      // Ruling R4: a bond keeps a stored sector; a cash-equivalent fund is
+      // "Cash-equivalent funds" whatever it stores.
+      { sector: "Utilities", fund_category: "US Treasury", security_type: "Bond" },
+      { sector: "Fixed Income", fund_category: "Cash Equivalent", security_type: "Mutual Fund" },
+      { sector: null, fund_category: "Money Market", security_type: "ETF" },
+      { sector: null, fund_category: null, security_type: "money_market" },
     ];
 
     let nextId = 900;
@@ -500,14 +513,14 @@ describe("getHoldingsInBucket sector fallback matches the breakdown's fund_categ
       // explodeHoldingBySector's look-through branch never engages for a
       // Stock/Bond security_type (no weights map entry exists), so this call
       // exercises exactly the own-sector fallback the SQL above mirrors. The
-      // caller-side coalesce (`r.sector ?? r.fund_category`, done in
-      // getSectorAllocationWithLookThrough) is replicated inline here.
+      // caller-side decision is analysisOwnSector (ruling R4), the one the
+      // Breakdown, its drill-down and the Sector tilt feed the helper.
       const jsParts = explodeHoldingBySector(
         symbol,
         c.security_type,
         100,
         new Map(),
-        c.sector ?? c.fund_category
+        analysisOwnSector(c)
       );
       expect(jsParts).toHaveLength(1);
       expect(sqlRow.bucket).toBe(jsParts[0].sector);

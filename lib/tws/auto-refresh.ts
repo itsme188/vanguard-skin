@@ -33,6 +33,7 @@ import {
   markOptionSectorsChecked,
 } from "../securities/classify-option-sectors";
 import { classifyFactors } from "../compute/classify-factors";
+import { runSecurityClassifySync } from "../compute/classify-securities-sync";
 import { applyLeverageFactors } from "../securities/apply-leverage-factors";
 import { purgeExpiredOptionHoldings } from "../mutations/expired-options";
 import { purgeClosedOptionHoldings } from "../mutations/closed-positions";
@@ -291,6 +292,40 @@ export async function runAutoRefresh(
           err instanceof Error ? err.message : "Option-sector classify failed";
         errors.push(msg);
         console.error("[auto-refresh] Option-sector classify error:", msg);
+      }
+
+      // ── Step 2.55: Classify new held securities (full only) ───────
+      // A new position arrived with no category / geography / size / style
+      // and stayed "Unknown" on Analysis until someone clicked Auto-Classify.
+      // Static pass first, then the AI for held names still unresolved, at
+      // most once per security per Eastern day (see the sync module). Runs
+      // before Step 2.6 so the factor pass sees fresh rows.
+      try {
+        const classifyResult = await runSecurityClassifySync(db);
+        if (
+          classifyResult.staticClassified > 0 ||
+          classifyResult.aiClassified > 0 ||
+          classifyResult.errors.length > 0
+        ) {
+          console.log(
+            `[auto-refresh] Security classify: ${classifyResult.staticClassified} static, ` +
+              `${classifyResult.aiClassified} AI` +
+              (classifyResult.skippedByThrottle > 0
+                ? `, ${classifyResult.skippedByThrottle} already tried today`
+                : "") +
+              (classifyResult.errors.length > 0
+                ? `, ${classifyResult.errors.length} batch errors`
+                : ""),
+          );
+        }
+        // Batch errors are logged, not sync errors (same as Step 2.6): the
+        // ids stay candidates and the next full sync retries them.
+        for (const e of classifyResult.errors) console.warn(`[auto-refresh] Security classify: ${e}`);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Security classify failed";
+        errors.push(msg);
+        console.error("[auto-refresh] Security classify error:", msg);
       }
 
       // ── Step 2.6: Factor-classify new securities (full only) ──────

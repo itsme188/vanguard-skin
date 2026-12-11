@@ -356,7 +356,12 @@ describe("getClassificationCoverage", () => {
 
   it("counts a statement-only security whose as_of_date lags a newer holding in the same account", () => {
     const acctId = seedAccount(db, "Test Account");
-    const staleId = seedSecurity(db, "STALE_BOND", { security_type: "bond" });
+    const staleId = seedSecurity(db, "STALE_BOND", {
+      security_type: "bond",
+      // A Treasury name: the static pass stamps only Treasuries (2026-12-11);
+      // this test is about the lagging statement row, not the bond rule.
+      name: "US Treasury Note",
+    });
     const freshId = seedSecurity(db, "VTI", { security_type: "etf" });
 
     // STALE_BOND only restates on the monthly statement; VTI has a newer

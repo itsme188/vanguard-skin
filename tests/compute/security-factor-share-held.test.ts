@@ -34,7 +34,9 @@ function createTestDb(): Database.Database {
       expiration_date TEXT,
       maturity_date TEXT,
       currency TEXT NOT NULL DEFAULT 'USD',
-      style TEXT
+      style TEXT,
+      -- getFactorHeatmap reads it (the fixed-income-or-cash flag, 2026-12-11)
+      fund_category TEXT
     );
     CREATE TABLE fx_rates (
       currency TEXT PRIMARY KEY,

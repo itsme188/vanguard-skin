@@ -230,8 +230,13 @@ describe("undefined and a non-empty list answer as before", () => {
       // borrowed (asserted below), so both new fields are left out too.
       "investedHerfindahl",
       "negativeCashHoldingCount",
+      // The heatmap's display flag (Analysis Diagnostics phase A, 2026-12-11):
+      // no bond or cash fund in this fixture (asserted below), and the
+      // stored levels the digest covers are unchanged.
+      "factor_not_applicable",
     ]);
     for (const o of out) {
+      for (const row of o.heatmap) expect(row.factor_not_applicable).toBe(false);
       expect(o.concentration.investedHerfindahl).toBe(o.concentration.herfindahl);
       expect(o.risk.investedHerfindahl).toBe(o.risk.herfindahl);
       expect(o.concentration.negativeCashHoldingCount).toBe(0);

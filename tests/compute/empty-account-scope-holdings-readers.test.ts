@@ -450,8 +450,18 @@ describe("every account and a non-empty list answer as before", () => {
     // and each account a `plaid` key (null on this fixture's accounts). With
     // those keys removed the output hashed to the previous digest
     // (12cabd29...) exactly.
+    // Re-captured 2026-12-11 (Analysis Diagnostics phase A, rulings R4 and
+    // R5; field-by-field diff against the tree before, 229750ed...): in the
+    // Sector Breakdown the fixture's two bonds are one "Fixed Income" row
+    // (the "US Treasury" row is gone) and the money-market fund's row reads
+    // "Cash-equivalent funds" instead of "Money Market"; the ai_exposure
+    // Breakdown gained a "Not applicable" row holding the bonds and the
+    // money-market fund (out of "Unknown"), and the risk drawer's bond row
+    // gained the five `Not applicable` factor tags. Every scope's bucket
+    // values and net exposures sum to the same totals as before; every other
+    // reader's output is unchanged.
     expect(createHash("sha256").update(json).digest("hex")).toBe(
-      "229750edb0fa1ad1a7f166cf891fb82bde28d48b597c4fbe063d9bcb00e94ad9",
+      "34d6275b868ffadddaff965dc717cc11c167f55474df18994cafe2d1aaea65e3",
     );
   });
 

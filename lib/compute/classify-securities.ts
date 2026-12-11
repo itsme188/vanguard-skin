@@ -31,6 +31,12 @@ export interface ClassificationResult {
   unresolved: Array<{ id: number; symbol: string; security_type: string | null; name?: string | null }>;
 }
 
+/** A bond is a Treasury when its name says so or its CUSIP starts with 912. */
+export function isTreasuryBond(symbol: string, name: string | null): boolean {
+  if (/\b(?:TREASURY|TREAS|T-BILL)\b/i.test(name ?? "")) return true;
+  return symbol.trim().startsWith("912");
+}
+
 export function classifySecurities(db: Database.Database): ClassificationResult {
   const securities = db
     .prepare(
@@ -94,7 +100,9 @@ export function classifySecurities(db: Database.Database): ClassificationResult 
       }
 
       // 2. Auto-classify by security_type
-      if (sec.security_type?.toLowerCase() === "bond") {
+      // Only a bond that says it is a Treasury (name, or a 912 CUSIP) is
+      // stamped; any other bond (corporate, municipal) goes to the AI pass.
+      if (sec.security_type?.toLowerCase() === "bond" && isTreasuryBond(sec.symbol, sec.name)) {
         updateStmt.run("US Treasury", "US", null, null, "auto", sec.id);
         classified++;
         continue;
@@ -215,19 +223,6 @@ function str(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/**
- * Fields the AI-fallback UPDATE writes (fund_category, geography,
- * market_cap_category, style) — an element is "usable" only if the model
- * actually supplied at least one of these as a string. Mirrors
- * FACTOR_COLUMNS in lib/compute/classify-factors.ts.
- */
-const CLASSIFICATION_FIELDS = [
-  "fund_category",
-  "geography",
-  "market_cap_category",
-  "style",
-] as const;
-
 type UnresolvedSecurity = { id: number; symbol: string; security_type: string | null; name?: string | null };
 
 /**
@@ -239,7 +234,7 @@ type UnresolvedSecurity = { id: number; symbol: string; security_type: string | 
  * used to be re-sent on every click. No test or decision record says that
  * classifying non-held names is deliberate (checked 2026-11-15).
  */
-function heldNowSecurities(db: Database.Database): Map<number, string | null> {
+export function heldNowSecurities(db: Database.Database): Map<number, string | null> {
   const rows = db
     .prepare(
       `SELECT s.id, s.name FROM securities s
@@ -277,7 +272,7 @@ export async function classifyUnresolvedWithClaude(
   if (unresolved.length === 0) return { classified: 0, errors: [] };
   const update = db.prepare(`
     UPDATE securities SET fund_category = ?, geography = ?, market_cap_category = ?, style = ?, classification_source = 'auto_ai'
-    WHERE id = ?`);
+    WHERE id = ? AND classification_source IS NULL`);
   let classified = 0;
   const errors: string[] = [];
   const BATCH = 25;
@@ -326,26 +321,20 @@ export async function classifyUnresolvedWithClaude(
       const id = typeof r.symbol === "string" ? idMap.get(r.symbol) : undefined;
       if (!id) continue;
 
-      // An element carrying a symbol but no usable classification field at
-      // all ({"symbol":"XLE"}, or a symbol plus an "error" note) used to
-      // write four NULL classification columns with
-      // classification_source='auto_ai'. That's a silent permanent hole:
-      // the candidate query only re-offers securities with no
-      // classification_source, so a security written this way was never
-      // retried. Mirrors the same fix in classify-factors.ts.
-      if (
-        !CLASSIFICATION_FIELDS.some((field) => typeof r[field] === "string")
-      ) {
-        continue;
-      }
+      // An element that cleans to all-empty ({"symbol":"XLE"}, or every field
+      // "null"/"") would write four NULLs and stamp 'auto_ai', a permanent
+      // hole (the candidate query only re-offers unstamped rows). Skip it so
+      // it stays a candidate.
+      const category = normalizeFundCategory(cleanEnumValue(str(r.fund_category)));
+      const geography = cleanEnumValue(str(r.geography));
+      const marketCap = normalizeMarketCapCategory(cleanEnumValue(str(r.market_cap_category)));
+      const style = cleanEnumValue(str(r.style));
+      if (!category && !geography && !marketCap && !style) continue;
 
-      update.run(
-        normalizeFundCategory(str(r.fund_category)),
-        cleanEnumValue(str(r.geography)),
-        normalizeMarketCapCategory(cleanEnumValue(str(r.market_cap_category))),
-        cleanEnumValue(str(r.style)),
-        id
-      );
+      // The guard on classification_source keeps a manual classification
+      // saved while the AI call was pending; only a changed row counts.
+      const res = update.run(category, geography, marketCap, style, id);
+      if (res.changes !== 1) continue;
       classifiedInBatch++;
     }
 

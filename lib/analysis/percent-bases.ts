@@ -2,6 +2,8 @@
 // is taken over a different denominator when a short is held; the strings
 // here say which. No figure is computed here.
 
+import { NOT_APPLICABLE_LEVEL } from "@/lib/factors";
+
 export const PERCENT_BASIS = {
   /** Breakdown "%": signed net sum of the scope's holdings, shorts in. */
   breakdown: "% of net holdings value",
@@ -47,4 +49,20 @@ export function geographyBucketDefinition(
   return Object.prototype.hasOwnProperty.call(GEOGRAPHY_BUCKET_DEFINITIONS, groupName)
     ? GEOGRAPHY_BUCKET_DEFINITIONS[groupName]
     : null;
+}
+
+/** The definition line under the Breakdown's `Not applicable` size or style row (ruling R2). */
+export const NOT_APPLICABLE_SIZE_STYLE_DEFINITION =
+  "Bonds, bond funds and cash funds have no market-cap size or growth/value style.";
+
+/**
+ * Definition for the `Not applicable` bucket of Market Cap or Style, or null.
+ * Display only, like geographyBucketDefinition: the group_name stays raw.
+ */
+export function notApplicableBucketDefinition(
+  dimension: string,
+  groupName: string,
+): string | null {
+  if (dimension !== "market_cap_category" && dimension !== "style") return null;
+  return groupName === NOT_APPLICABLE_LEVEL ? NOT_APPLICABLE_SIZE_STYLE_DEFINITION : null;
 }

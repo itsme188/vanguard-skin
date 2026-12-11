@@ -96,6 +96,8 @@ describe("factorTagTextColor", () => {
       Value: ["#79622f 4.80", "#C9A44E 6.60"],
       Yes: ["#a14949 4.72", "#F87171 5.79"],
       International: ["#6d5aa3 4.68", "#A78BFA 5.83"],
+      // A bond or cash fund on a company-business factor (2026-12-11).
+      "Not applicable": ["#59626e 5.06", "#94A3B8 6.12"],
       Unknown: ["#334155 7.56", "#7a8491 4.73"],
       Blend: ["#556376 4.74", "#7b899c 4.72"],
     });

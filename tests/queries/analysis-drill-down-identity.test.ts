@@ -279,7 +279,9 @@ describe("analysis drill-down identity — every row of a full book", () => {
   it("every factor row, 'Unknown' included, equals its panel, and the rows add up to the scope total", () => {
     seedFullBook();
     const breakdown = getAllocationByDimension(db, "ai_exposure");
-    expect(breakdown.map((r) => r.group_name).sort()).toEqual(["High", "Low", "Unknown"]);
+    // The live bond and the money-market fund have no AI exposure to speak
+    // of: they are `Not applicable` (ruling R5), not "Unknown".
+    expect(breakdown.map((r) => r.group_name).sort()).toEqual(["High", "Low", "Not applicable", "Unknown"]);
     assertEveryRow(
       "ai_exposure",
       breakdown,
@@ -422,7 +424,9 @@ describe("analysis drill-down identity", () => {
     const sectorBreakdown = getAllocationByDimension(db, "sector");
     const tech = sectorBreakdown.find((r) => r.group_name === "Technology")!;
     const financials = sectorBreakdown.find((r) => r.group_name === "Financials")!;
-    const cashBucket = sectorBreakdown.find((r) => r.group_name === "Cash Equivalent")!;
+    // Ruling R4: a cash-equivalent fund is "Cash-equivalent funds", never its
+    // stored category.
+    const cashBucket = sectorBreakdown.find((r) => r.group_name === "Cash-equivalent funds")!;
 
     assertIdentity(
       tech,
@@ -445,7 +449,7 @@ describe("analysis drill-down identity", () => {
       getHoldingsInBucket(db, "all", {
         kind: "classification",
         dimension: "sector",
-        bucket: "Cash Equivalent",
+        bucket: "Cash-equivalent funds",
       })
     );
 

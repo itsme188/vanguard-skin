@@ -58,14 +58,15 @@ describe("Portfolio Tilts sector bar reads the Breakdown's look-through buckets"
     }
     expect(tiltMap.has("Unclassified")).toBe(false);
     expect(tiltMap.has("Technology")).toBe(true);
-    // Same own-sector decision as the Breakdown (sector ?? fund_category):
-    // the bond lands where the Breakdown puts it, whatever that label is.
-    expect(tiltMap.has(breakdown.find((b) => b.group_name === "US Treasury") ? "US Treasury" : "Fixed Income")).toBe(true);
+    // Same own-sector decision as the Breakdown (analysisOwnSector, ruling
+    // R4): a sectorless bond is Fixed Income, never its "US Treasury" category.
+    expect(tiltMap.has("Fixed Income")).toBe(true);
+    expect(tiltMap.has("US Treasury")).toBe(false);
     expect(tiltMap.has("Information Technology")).toBe(false);
     expect(tiltMap.has("Healthcare") || tiltMap.has("Health Care")).toBe(true);
   });
 
-  it("Size, Style and Geography tilts stay own-security", () => {
+  it("Size, Style and Geography tilts read the Breakdown's buckets (a bond is Not applicable for size and style)", () => {
     seedFixture();
     const r = computeFactorAnalysis(db);
     // totals: AAA 1000, BBB 1000 (bond price is per 100), CCC 400, DDD 300 => 2700
@@ -75,8 +76,12 @@ describe("Portfolio Tilts sector bar reads the Breakdown's look-through buckets"
     const style = new Map(r.styleTilt!.buckets.map((b) => [b.label, b.weight]));
     expect(style.get("Growth")).toBeCloseTo(1300 / 2700, 9);
     expect(style.get("Value")).toBeCloseTo(400 / 2700, 9);
-    expect(style.get("Unclassified")).toBeCloseTo(1000 / 2700, 9);
+    // Ruling R2/R3: the bond has no size or style; it is Not applicable,
+    // never Unclassified.
+    expect(style.get("Not applicable")).toBeCloseTo(1000 / 2700, 9);
+    expect(style.has("Unclassified")).toBe(false);
     const size = new Map(r.sizeTilt!.buckets.map((b) => [b.label, b.weight]));
-    expect(size.get("Unclassified")).toBeCloseTo(1000 / 2700, 9);
+    expect(size.get("Not applicable")).toBeCloseTo(1000 / 2700, 9);
+    expect(size.has("Unclassified")).toBe(false);
   });
 });
