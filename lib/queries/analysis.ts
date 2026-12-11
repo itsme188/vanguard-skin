@@ -7,10 +7,17 @@ import type Database from "better-sqlite3";
 import { unmaturedSecuritySql } from "@/lib/db/eastern-day-sql";
 import {
   FACTOR_COLUMNS,
+  FACTOR_SORT_RANK,
   NOT_APPLICABLE_LEVEL,
+  STRIP_FACTORS,
   factorNotApplicableToFixedIncome,
+  isFactorTopTier,
   type FactorColumn,
 } from "@/lib/factors";
+import type {
+  FactorExposureSummary,
+  FactorExposureSummaryRow,
+} from "@/lib/analysis/factor-summary-types";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
 import { accountScopeAndSql, accountScopeCondition } from "@/lib/queries/account-scope-sql";
 import {
@@ -563,6 +570,68 @@ export function underlyingInheritJoinSql(alias = "s", underlyingAlias = "s_u"): 
   return `LEFT JOIN securities ${underlyingAlias} ON ${underlyingAlias}.symbol = ${alias}.underlying_symbol`;
 }
 
+/**
+ * The factor-level joins `factorBucketSql` reads (`sf`, `sf_u`); needs
+ * `underlyingInheritJoinSql()` (alias `s_u`) before it.
+ */
+const FACTOR_LEVEL_JOINS_SQL = `LEFT JOIN security_factors sf ON sf.security_id = s.id
+           LEFT JOIN security_factors sf_u ON sf_u.security_id = s_u.id`;
+
+/**
+ * The WHERE conditions of the Breakdown's holdings universe: unmatured, a
+ * live option, and the account scope (`undefined` is every account; a
+ * defined empty list is NO accounts). Shared by getAllocationByDimension
+ * and getFactorExposureSummary so the strip and the Breakdown read one
+ * universe.
+ */
+function bookScopeConditions(accountIds: number[] | undefined): {
+  conditions: string[];
+  params: (string | number)[];
+} {
+  const conditions = [
+    UNMATURED_SECURITY_SQL(),
+    // An option past its ET expiration day is no longer a position.
+    liveOptionExpirationSql("s"),
+  ];
+  const params: (string | number)[] = [];
+  const scope = accountScopeCondition(accountIds);
+  if (scope.condition !== null) {
+    conditions.push(scope.condition);
+    params.push(...scope.params);
+  }
+  return { conditions, params };
+}
+
+/**
+ * One row per (account, security) holding with the columns
+ * `resolveBookRowExposure` needs (`BookExposureRow`) plus the caller's
+ * bucket columns: the same SELECT, joins and universe as the Breakdown's
+ * non-sector branch (getAllocationByDimension keeps its copy inline for a
+ * source pin; change both together). Read by the factor summary strip and
+ * the heatmap direction. `joins` brings in whatever the bucket columns read
+ * (the `s_u` inheritance join, the factor joins).
+ */
+function bookHoldingRowsSql(bucketColumns: string, joins: string, conditions: string[]): string {
+  return `WITH ${latestHoldingsCte()}
+      SELECT
+        ${bucketColumns},
+        h.account_id,
+        s.id AS security_id,
+        s.security_type,
+        s.option_type,
+        ${leverageIdentityColumnsSql(LEVERAGE_UNDERLYING_ALIAS)},
+        ${LEVERAGE_UNDERLYING_ALIAS}.id AS underlying_security_id,
+        ${HOLDING_VALUE_USD_SQL} AS mv
+      FROM latest_holdings h
+      JOIN accounts a ON a.id = h.account_id
+      JOIN securities s ON s.id = h.security_id
+      LEFT JOIN latest_prices lp ON lp.security_id = h.security_id
+      LEFT JOIN fx_rates fx ON fx.currency = s.currency
+      ${leverageUnderlyingJoinSql(LEVERAGE_UNDERLYING_ALIAS)}
+      ${joins}
+      WHERE ${conditions.join(" AND ")}`;
+}
+
 export function getAllocationByDimension(
   db: Database.Database,
   dimension: AllocationDimension,
@@ -589,30 +658,17 @@ export function getAllocationByDimension(
   const underlyingJoin =
     needsFactorJoin || inheritsFromUnderlying ? underlyingInheritJoinSql() : "";
   const factorJoins = `${underlyingJoin}
-    ${
-      needsFactorJoin
-        ? `LEFT JOIN security_factors sf ON sf.security_id = s.id
-           LEFT JOIN security_factors sf_u ON sf_u.security_id = s_u.id`
-        : ""
-    }`;
+    ${needsFactorJoin ? FACTOR_LEVEL_JOINS_SQL : ""}`;
 
-  const conditions = [
-    UNMATURED_SECURITY_SQL(),
-    // An option past its ET expiration day is no longer a position.
-    liveOptionExpirationSql("s"),
-  ];
-  const params: (string | number)[] = [];
-
-  // `undefined` is every account; a defined empty list is NO accounts.
-  const scope = accountScopeCondition(accountIds);
-  if (scope.condition !== null) {
-    conditions.push(scope.condition);
-    params.push(...scope.params);
-  }
+  const { conditions, params } = bookScopeConditions(accountIds);
 
   // Per-holding rows (not SQL GROUP BY) so each row's delta-adjusted
   // exposure can be resolved in JS — options need Black-Scholes deltas from
-  // computePortfolioGreeks, which SQL can't express.
+  // computePortfolioGreeks, which SQL can't express. The SELECT stays inline
+  // here (a source pin in tests/compute/exposure-cross-account-e1.test.ts
+  // reads it); `bookHoldingRowsSql` below is its twin for the factor summary
+  // strip and the heatmap direction, and tests/queries/
+  // factor-exposure-summary.test.ts pins the two to the same figures.
   const rows = db
     .prepare(
       `WITH ${latestHoldingsCte()}
@@ -707,6 +763,114 @@ function breakdownExposureBase(
 function exposurePct(exposure: number, base: number | null): number | null {
   const share = exposureShare(exposure, base);
   return share === null ? null : share * 100;
+}
+
+/**
+ * The Diagnostics factor summary strip (plan 2026-12-11-diagnostics-phase-bc.md,
+ * unit B1; rulings B-R1 to B-R8). ONE query over the factor Breakdown's own
+ * universe, scope rule, filters and joins (`bookHoldingRowsSql`,
+ * `bookScopeConditions`), selecting every strip factor's bucket
+ * (`factorBucketSql`) in one pass; each row's exposure is resolved once
+ * (`resolveBookRowExposure`) and divided by the Breakdown's own base
+ * (`breakdownExposureBase`) through the same conversion (`exposurePct`). So a
+ * level's `netPct` IS the Breakdown's `exposure_pct` for that bucket, and a
+ * tile's `topNetPct` is the sum of its top-tier rows.
+ *
+ *   - topLong / topOffset: Σ positive / Σ negative ROW exposure in the top
+ *     tier (`isFactorTopTier`), per (account, security) row, so a put is an
+ *     offset even when its name is also held long (B-R4);
+ *   - notRatedGrossPct: Σ |exposure| in the Unknown bucket over Σ |exposure|
+ *     of every modelled row, so a long and a short cannot cancel (B-R6);
+ *   - a row with null exposure (a leveraged or inverse fund with no usable
+ *     factor, or an option on one) is in no sum and counted once per
+ *     security in `unmodelledCount` (B-R8);
+ *   - estimatedVolOptions / unpricedUnderlyingOptions: distinct modelled
+ *     option securities whose delta used the default volatility, or that
+ *     fell to the market-value fallback (B-R7, OptionExposureMap provenance).
+ *
+ * Every percentage is null when the base is unusable (missing, zero,
+ * negative, near-neutral; `exposureShareBase`), the not-rated share
+ * included, so the strip never prints a share the Breakdown would not.
+ */
+export function getFactorExposureSummary(
+  db: Database.Database,
+  accountIds?: number[]
+): FactorExposureSummary {
+  const bucketColumns = STRIP_FACTORS.map((f) => `${factorBucketSql(f)} AS bucket_${f}`).join(",\n        ");
+  const joins = `${underlyingInheritJoinSql()}
+      ${FACTOR_LEVEL_JOINS_SQL}`;
+  const { conditions, params } = bookScopeConditions(accountIds);
+  const rows = db
+    .prepare(bookHoldingRowsSql(bucketColumns, joins, conditions))
+    .all(...params) as Array<BookExposureRow & Record<`bucket_${FactorColumn}`, string>>;
+
+  const optionExposures = getOptionExposureMap(db, accountIds);
+  const base = breakdownExposureBase(db, accountIds, rows, optionExposures);
+
+  const perFactor = new Map(
+    STRIP_FACTORS.map((f) => [
+      f,
+      { long: 0, offset: 0, unknownGross: 0, levels: new Map<string, number>() },
+    ])
+  );
+  let gross = 0;
+  const unmodelled = new Set<number>();
+  const estimatedVol = new Set<number>();
+  const unpricedUnderlying = new Set<number>();
+
+  for (const row of rows) {
+    const exposure = resolveBookRowExposure(row, optionExposures);
+    if (exposure === null) {
+      unmodelled.add(row.security_id);
+      // The Breakdown still lists the bucket (exposure 0, the fund counted).
+      for (const f of STRIP_FACTORS) {
+        const levels = perFactor.get(f)!.levels;
+        const level = row[`bucket_${f}`];
+        if (!levels.has(level)) levels.set(level, 0);
+      }
+      continue;
+    }
+    if ((row.security_type ?? "").toLowerCase() === "option") {
+      if (optionExposures.usedPriceFallback(row.security_id)) unpricedUnderlying.add(row.security_id);
+      else if (optionExposures.usedDefaultVolatility(row.security_id)) estimatedVol.add(row.security_id);
+    }
+    gross += Math.abs(exposure);
+    for (const f of STRIP_FACTORS) {
+      const acc = perFactor.get(f)!;
+      const level = row[`bucket_${f}`];
+      acc.levels.set(level, (acc.levels.get(level) ?? 0) + exposure);
+      if (isFactorTopTier(level)) {
+        if (exposure > 0) acc.long += exposure;
+        else if (exposure < 0) acc.offset += exposure;
+      }
+      if (level === "Unknown") acc.unknownGross += Math.abs(exposure);
+    }
+  }
+
+  const factors: FactorExposureSummaryRow[] = STRIP_FACTORS.map((factor) => {
+    const acc = perFactor.get(factor)!;
+    return {
+      factor,
+      topLongPct: exposurePct(acc.long, base),
+      topOffsetPct: exposurePct(acc.offset, base),
+      topNetPct: exposurePct(acc.long + acc.offset, base),
+      notRatedGrossPct: base === null || gross === 0 ? null : (acc.unknownGross / gross) * 100,
+      levels: [...acc.levels.entries()]
+        .sort(
+          ([a], [b]) =>
+            (FACTOR_SORT_RANK[b] ?? 0) - (FACTOR_SORT_RANK[a] ?? 0) || a.localeCompare(b)
+        )
+        .map(([level, exposure]) => ({ level, netPct: exposurePct(exposure, base) })),
+    };
+  });
+
+  return {
+    base,
+    factors,
+    unmodelledCount: unmodelled.size,
+    estimatedVolOptions: estimatedVol.size,
+    unpricedUnderlyingOptions: unpricedUnderlying.size,
+  };
 }
 
 /** Σ positive and Σ negative of per-security values already netted across accounts. */
@@ -1232,6 +1396,21 @@ export interface FactorHeatmapRow {
    * displayFactorLevel (lib/factors.ts). Ruling R5.
    */
   factor_not_applicable: boolean;
+  /**
+   * The row's direction by NET DELTA-ADJUSTED EXPOSURE (ruling B-R9): each
+   * (account, security) holding resolved first (`resolveBookRowExposure`,
+   * options at delta, a leveraged fund at its factor), then summed by the
+   * heatmap's own key (symbol). "offset" when the sum is negative (a long
+   * put, a short), "long" otherwise (a zero sum, such as a cash fund, is not
+   * an offset). Null when any holding behind the row has no modelled
+   * exposure (a leveraged or inverse fund with no usable factor): unknown,
+   * never shown as neutral. DISPLAY ONLY: `market_value`, `weight_pct`, the
+   * order and every reader of the weights (computeMacroFactorTilts, the
+   * security page's factor share, the narratives) are unchanged (B-R5).
+   * Present only when the caller asks (`getFactorHeatmap(db, ids,
+   * { withDirection: true })`); absent means "not asked", never "long".
+   */
+  direction?: "long" | "offset" | null;
 }
 
 export interface FactorCoverage {
@@ -1247,7 +1426,16 @@ export interface FactorCoverage {
  */
 export function getFactorHeatmap(
   db: Database.Database,
-  accountIds?: number[]
+  accountIds?: number[],
+  options: {
+    /**
+     * Fill each row's `direction` (ruling B-R9). Opt-in: it resolves every
+     * holding's delta exposure (the option Greeks), which the weight readers
+     * (computeMacroFactorTilts, the security page's factor share, the
+     * narratives) never need. Only the Diagnostics heatmap asks for it.
+     */
+    withDirection?: boolean;
+  } = {}
 ): FactorHeatmapRow[] {
   // `undefined` is every account; a defined empty list is NO accounts (it
   // must never widen to the whole book).
@@ -1320,6 +1508,9 @@ export function getFactorHeatmap(
     }>;
 
   const totalValue = rows.reduce((sum, r) => sum + r.market_value, 0);
+  const directions = options.withDirection
+    ? heatmapDirectionBySymbol(db, accountIds, conditions, params)
+    : null;
 
   return rows.map((r) => ({
     symbol: r.symbol,
@@ -1340,7 +1531,37 @@ export function getFactorHeatmap(
     factor_source: r.factor_source,
     style: r.style,
     factor_not_applicable: r.factor_not_applicable === 1,
+    ...(directions ? { direction: directions.get(r.symbol) ?? null } : {}),
   }));
+}
+
+/**
+ * The heatmap's direction per row key (symbol): exposure resolved PER
+ * HOLDING (account and security, with the leverage identity
+ * `resolveBookRowExposure` needs) over the heatmap's own universe, THEN
+ * summed by symbol. Resolving after grouping would lose the account a
+ * contract's delta belongs to and the leverage identity. A key with any
+ * unmodelled holding is null.
+ */
+function heatmapDirectionBySymbol(
+  db: Database.Database,
+  accountIds: number[] | undefined,
+  conditions: string[],
+  params: (string | number)[]
+): Map<string, "long" | "offset" | null> {
+  const holdings = db
+    .prepare(bookHoldingRowsSql("s.symbol AS heatmap_symbol", "", conditions))
+    .all(...params) as Array<BookExposureRow & { heatmap_symbol: string }>;
+  const optionExposures = getOptionExposureMap(db, accountIds);
+  const sums = new Map<string, number | null>();
+  for (const h of holdings) {
+    const exposure = resolveBookRowExposure(h, optionExposures);
+    const prior = sums.has(h.heatmap_symbol) ? sums.get(h.heatmap_symbol)! : 0;
+    sums.set(h.heatmap_symbol, prior === null || exposure === null ? null : prior + exposure);
+  }
+  const out = new Map<string, "long" | "offset" | null>();
+  for (const [symbol, sum] of sums) out.set(symbol, sum === null ? null : sum < 0 ? "offset" : "long");
+  return out;
 }
 
 /**

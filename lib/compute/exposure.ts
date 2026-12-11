@@ -23,7 +23,7 @@
  */
 
 import type Database from "better-sqlite3";
-import { computePortfolioGreeks, exposureDelta } from "@/lib/compute/options-greeks";
+import { computePortfolioGreeks, exposureDelta, type PositionGreeks } from "@/lib/compute/options-greeks";
 import { DEFAULT_OPTION_ELASTICITY } from "@/lib/compute/scenario-recipes";
 import { adjustedMarketValueSQL } from "@/lib/valuation";
 import { latestHoldingsPredicate } from "@/lib/queries/latest-holdings";
@@ -102,7 +102,41 @@ export class OptionExposureMap extends Map<number, number> {
   readonly perValueDollar = new Map<number, number>();
   /** How many holdings rows of the security the total was summed over. */
   readonly rowCount = new Map<number, number>();
+  /**
+   * PROVENANCE ONLY (Diagnostics phase B, ruling B-R7): where the volatility
+   * behind a contract's delta came from, per option security in the map
+   * (computePortfolioGreeks' `ivSource`; null for an end-of-life delta, which
+   * needs no volatility). Never read by an exposure figure.
+   */
+  readonly ivSourceBySecurity = new Map<number, OptionIvSource | null>();
+
+  /**
+   * Where the volatility behind this option's delta came from; null when its
+   * delta needed none (an end-of-life delta), undefined when the contract is
+   * not in the map (its exposure is the market-value fallback).
+   */
+  ivSourceOf(securityId: number): OptionIvSource | null | undefined {
+    return this.ivSourceBySecurity.get(securityId);
+  }
+
+  /** True when this option's delta was computed at the blind default volatility (DEFAULT_FALLBACK_VOL). */
+  usedDefaultVolatility(securityId: number): boolean {
+    return this.ivSourceBySecurity.get(securityId) === "default";
+  }
+
+  /**
+   * True when an OPTION security has no delta in the map, so
+   * `exposureForHolding` values it by `optionExposureFallback` (± the scenario
+   * elasticity times its market value): in practice, no underlying price.
+   * The same test exposureForHolding makes; meaningless for a non-option.
+   */
+  usedPriceFallback(securityId: number): boolean {
+    return !this.has(securityId);
+  }
 }
+
+/** computePortfolioGreeks' volatility source for one contract. */
+export type OptionIvSource = NonNullable<NonNullable<PositionGreeks["greeks"]>["ivSource"]>;
 
 export function holdingKey(accountId: number, securityId: number): string {
   return `${accountId}:${securityId}`;
@@ -154,6 +188,12 @@ export function getOptionExposureMap(
       const key = holdingKey(accountId, pos.securityId);
       map.byHolding.set(key, (map.byHolding.get(key) ?? 0) + exposure);
       map.rowCount.set(pos.securityId, (map.rowCount.get(pos.securityId) ?? 0) + 1);
+      // Provenance only. One contract read in two accounts has one source in
+      // practice (same prices); if they ever differ, "default" wins, so an
+      // estimate is never hidden.
+      if (map.ivSourceBySecurity.get(pos.securityId) !== "default") {
+        map.ivSourceBySecurity.set(pos.securityId, pos.greeks?.ivSource ?? null);
+      }
       if (!map.perValueDollar.has(pos.securityId) && pos.optionPrice != null && pos.optionPrice > 0 && optionFx > 0) {
         // Δ × S ÷ P, both native: currency-free when the two currencies
         // match (the rates cancel), applied to the row's USD value.

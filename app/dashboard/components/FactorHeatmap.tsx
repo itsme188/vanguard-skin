@@ -4,6 +4,7 @@ import { PERCENT_BASIS } from "@/lib/analysis/percent-bases";
 import { useMemo, useState, type CSSProperties } from "react";
 import type { FactorHeatmapRow } from "@/lib/queries/analysis";
 import { ScrollFade } from "./ScrollFade";
+import { Chip } from "./Chip";
 import {
   FACTOR_COLUMNS,
   FACTOR_LABELS,
@@ -196,7 +197,21 @@ export function FactorHeatmap({ rows, onCellClick }: FactorHeatmapProps) {
                   </div>
                 </td>
                 <td className="text-right py-1.5 px-2 font-mono text-ink-dim">
-                  <Pct value={row.weight_pct} digits={1} />
+                  <span className="inline-flex items-center justify-end gap-1">
+                    {/* Direction (ruling B-R9): net delta-adjusted exposure of
+                        the row is negative. Weight, levels and order unchanged. */}
+                    {row.direction === "offset" && (
+                      <Chip tone="down" size="xs" title="Net exposure is negative: this position offsets the name (a put or a short). Weight is market value.">
+                        offset
+                      </Chip>
+                    )}
+                    {row.direction === null && (
+                      <span className="sr-only">exposure not modelled</span>
+                    )}
+                    <span title={row.direction === null ? "Exposure not modelled (leverage factor unknown)" : undefined}>
+                      <Pct value={row.weight_pct} digits={1} />
+                    </span>
+                  </span>
                 </td>
                 {FACTOR_COLUMNS.map((col, colIdx) => {
                   const value = cellValue(row, col);

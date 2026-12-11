@@ -109,18 +109,17 @@ describe("the two deleted components are really gone (M-F11)", () => {
 });
 
 describe("Analysis diagnostics gains the two moved cards (§4.6 bullet 2)", () => {
-  it("imports and renders both, above TrustStrip and below the view toggle", () => {
+  it("imports and renders both, below the view toggle and below AnalysisView (C-R2)", () => {
     expect(analysis).toContain("SignificantMovesCard");
     expect(analysis).toContain("computeMomentumPulse");
     const toggle = anchorIndex(analysis, "<AnalysisViewToggle");
     const cards = anchorIndex(analysis, "<SignificantMovesCard");
     const pulse = anchorIndex(analysis, "<MomentumPulse");
-    const trust = analysis.lastIndexOf("<TrustStrip");
-    expect(toggle).toBeGreaterThan(-1);
+    const view = anchorIndex(analysis, "<AnalysisView\n");
     expect(cards).toBeGreaterThan(toggle);
     expect(pulse).toBeGreaterThan(toggle);
-    expect(trust).toBeGreaterThan(cards);
-    expect(trust).toBeGreaterThan(pulse);
+    expect(cards).toBeGreaterThan(view);
+    expect(pulse).toBeGreaterThan(view);
   });
   it("computes the pulse itself, because MomentumPulse is prop-driven while SignificantMovesCard self-loads", () => {
     expect(analysis).toMatch(/computeMomentumPulse\(db\)/);

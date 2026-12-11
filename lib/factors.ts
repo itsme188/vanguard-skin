@@ -135,3 +135,54 @@ export function getFactorColor(value: string | null): string {
   if (!value || value === "Unknown") return LEVEL_COLORS.Unknown;
   return LEVEL_COLORS[value] ?? LEVEL_COLORS.Unknown;
 }
+
+/**
+ * The factor levels that count as a factor's TOP TIER on the Diagnostics
+ * factor summary strip (plan 2026-12-11-diagnostics-phase-bc.md, ruling
+ * B-R2): High and Very High on the standard scale, plus the two non-standard
+ * top levels the data carries: `International` (Int'l Exposure, ranked with
+ * High in FACTOR_SORT_RANK) and the legacy crypto binary `Yes` (ranked with
+ * Very High). The ONE list: the strip's reader (getFactorExposureSummary,
+ * lib/queries/analysis.ts) asks `isFactorTopTier` and nothing else.
+ */
+export const FACTOR_TOP_TIER_LEVELS: ReadonlySet<string> = new Set<string>([
+  "High",
+  "Very High",
+  "International",
+  "Yes",
+]);
+
+/**
+ * Every other level a factor cell can hold, listed on purpose so that a new
+ * level spelling (from the classifier's scales, the factor CSV or a seed)
+ * fails tests/factors/factor-top-tier.test.ts until someone decides which
+ * side of the line it sits on. `Growth`, `Value` and `Blend` belong to Growth
+ * vs Value, which has no top tier and is not on the strip (ruling B-R3);
+ * `Unknown` and `Not applicable` are display buckets, never a rating.
+ */
+export const FACTOR_BELOW_TOP_TIER_LEVELS: ReadonlySet<string> = new Set<string>([
+  "No",
+  "Low",
+  "Moderate",
+  "Growth",
+  "Value",
+  "Blend",
+  "Unknown",
+  NOT_APPLICABLE_LEVEL,
+  // The demo seed's spelling for a bond on a company-business factor
+  // (scripts/seed-demo.ts); a stored level, never a rating.
+  "N/A",
+]);
+
+/** Is this level in its factor's top tier (FACTOR_TOP_TIER_LEVELS)? Null is not. */
+export function isFactorTopTier(level: string | null | undefined): boolean {
+  return level != null && FACTOR_TOP_TIER_LEVELS.has(level);
+}
+
+/**
+ * The factors the Diagnostics summary strip shows, in FACTOR_COLUMNS order:
+ * every factor except Growth vs Value, which has no top tier (ruling B-R3).
+ */
+export const STRIP_FACTORS: readonly FactorColumn[] = FACTOR_COLUMNS.filter(
+  (factor) => factor !== "growth_vs_value"
+);

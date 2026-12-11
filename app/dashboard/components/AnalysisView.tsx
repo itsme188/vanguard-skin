@@ -362,7 +362,7 @@ export function AnalysisView({
               Reviews); classification vs factors is internal to Diagnostics. */}
           <div className="flex items-center bg-canvas rounded-lg p-0.5 border border-edge" role="group" aria-label="Analysis mode">
             <button
-              onClick={() => navigate({ mode: "classification", dimension: "fund_category" })}
+              onClick={() => navigate({ mode: "classification", dimension: "sector" })}
               aria-pressed={!isFactorMode}
               className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors focus-ring ${
                 !isFactorMode
@@ -373,7 +373,7 @@ export function AnalysisView({
               Classification
             </button>
             <button
-              onClick={() => navigate({ mode: "factors", dimension: "tariff_exposure" })}
+              onClick={() => navigate({ mode: "factors", dimension: "ai_exposure" })}
               aria-pressed={isFactorMode}
               className={`px-3 py-1.5 text-sm rounded-md font-medium transition-colors focus-ring ${
                 isFactorMode

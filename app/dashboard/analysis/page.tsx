@@ -8,6 +8,7 @@ import {
   getAnalysisDataCoverage,
   getFactorHeatmap,
   getFactorCoverage,
+  getFactorExposureSummary,
   type AllocationDimension,
 } from "@/lib/queries/analysis";
 import { getPortfolioExposureSummary } from "@/lib/compute/exposure";
@@ -20,6 +21,7 @@ import { PerformanceView } from "../components/PerformanceView";
 import { DefenseView } from "../components/DefenseView";
 import { IncomeYieldSection } from "../components/IncomeYieldSection";
 import { TrustStrip } from "../components/analysis/TrustStrip";
+import { FactorSummaryStrip } from "../components/analysis/FactorSummaryStrip";
 import { WorkspacePanel } from "../components/analysis/WorkspacePanel";
 import { AnalysisViewToggle } from "../components/AnalysisViewToggle";
 import { GivingView } from "../components/giving/GivingView";
@@ -338,7 +340,7 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
   const mode: AnalysisMode = resolved.mode;
 
   const defaultDimension: AllocationDimension =
-    mode === "factors" ? "tariff_exposure" : "fund_category";
+    mode === "factors" ? "ai_exposure" : "sector";
 
   // A dimension is valid only for the mode on screen: a factor key under
   // Classification (or the reverse) used to render with no pill selected.
@@ -346,7 +348,7 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
     mode === "factors" ? FACTOR_DIMENSIONS : CLASSIFICATION_DIMENSIONS;
   const requested = params.dimension;
 
-  let accountIds, allocation, exposureSummary, concentration, coverage, dataCoverage, factorHeatmap, factorCoverage;
+  let accountIds, allocation, exposureSummary, concentration, coverage, dataCoverage, factorHeatmap, factorCoverage, factorSummary;
   let creditRatingAvailable = true;
   let dimension: AllocationDimension = defaultDimension;
   let dimensionNotice: string | null = null;
@@ -384,8 +386,10 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
     concentration = getConcentrationMetrics(db, accountIds);
     coverage = getClassificationCoverage(db, accountIds);
     dataCoverage = getAnalysisDataCoverage(db, accountIds);
+    // Same accountIds as every call above; the strip is omitted when missing.
+    factorSummary = getFactorExposureSummary(db, accountIds);
 
-    factorHeatmap = mode === "factors" ? getFactorHeatmap(db, accountIds) : undefined;
+    factorHeatmap = mode === "factors" ? getFactorHeatmap(db, accountIds, { withDirection: true }) : undefined;
     factorCoverage = mode === "factors" ? getFactorCoverage(db, accountIds) : undefined;
   } catch {
     throw new Error("Failed to load analysis data. The database may be unavailable.");
@@ -420,15 +424,6 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
 
       <AnalysisViewToggle currentView="diagnostics" scope={params.scope} />
 
-      {/* ── Moved off Today by live print v2 (spec §4.6): the two market-wide
-              read-outs belong with the other diagnostics, not on the earnings
-              surface. SignificantMovesCard self-loads from the db singleton;
-              MomentumPulse is prop-driven, so the pulse is computed here. ── */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-        <SignificantMovesCard accountIds={accountIds} scopeLabel={SCOPE_PILLS.find((s) => s.key === scope)?.label ?? scope} />
-        <MomentumPulse pulse={computeMomentumPulse(db)} />
-      </div>
-
       <TrustStrip scope={scope} />
 
       {dimensionNotice && (
@@ -436,6 +431,8 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
           {dimensionNotice}
         </p>
       )}
+
+      {factorSummary && <FactorSummaryStrip summary={factorSummary} scope={scope} />}
 
       <AnalysisView
         allocation={allocation}
@@ -450,6 +447,20 @@ export default async function AnalysisPage({ searchParams }: PageProps) {
         factorCoverage={factorCoverage}
         creditRatingAvailable={creditRatingAvailable}
       />
+
+      {/* ── Moved off Today by live print v2 (spec §4.6): the two market-wide
+              read-outs belong with the other diagnostics, not on the earnings
+              surface. Phase C (C-R2, 2026-12-11) moved them below the
+              allocation and cards, under their own heading.
+              SignificantMovesCard self-loads from the db singleton;
+              MomentumPulse is prop-driven, so the pulse is computed here. ── */}
+      <section className="space-y-3">
+        <h3 className="text-sm font-medium text-ink whitespace-nowrap!">Market read-outs</h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          <SignificantMovesCard accountIds={accountIds} scopeLabel={SCOPE_PILLS.find((s) => s.key === scope)?.label ?? scope} />
+          <MomentumPulse pulse={computeMomentumPulse(db)} />
+        </div>
+      </section>
 
       <IncomeYieldSection scope={scope} />
     </div>
