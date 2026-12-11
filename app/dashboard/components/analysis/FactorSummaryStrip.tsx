@@ -49,14 +49,14 @@ export function FactorSummaryStrip({ summary, scope }: Props) {
               className="block rounded-lg bg-raised/50 border border-edge p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold"
             >
               <div className="text-xs text-ink-dim">{view.label}</div>
-              <div className="mt-1 grid grid-cols-2 gap-2">
-                <div>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                <div className="min-w-0">
                   <div className="text-xs text-ink-dim">Net</div>
                   <div className="text-2xl font-semibold text-ink tabular-nums">
                     <Pct value={view.headlinePct} digits={1} />
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs text-ink-dim">Gross</div>
                   <div className="text-2xl font-semibold text-ink tabular-nums">
                     <Pct value={view.grossPct} digits={1} />

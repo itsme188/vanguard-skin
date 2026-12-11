@@ -39,6 +39,8 @@ describe("FactorSummaryStrip source pins", () => {
     expect(tail).toMatch(/>\s*Gross\s*</);
     expect(tail).toMatch(/text-2xl font-semibold[^"]*"[^>]*>\s*<Pct value=\{view\.headlinePct\}/);
     expect(tail).toMatch(/text-2xl font-semibold[^"]*"[^>]*>\s*<Pct value=\{view\.grossPct\}/);
+    expect(tail).toContain("flex flex-wrap gap-x-4 gap-y-1");
+    expect(tail.split('<div className="min-w-0">').length - 1).toBe(2);
     expect(src.split("view.headlineCaption").length - 1).toBe(1);
   });
   it("split reads long · hedges, hedges in text-down", () => {
