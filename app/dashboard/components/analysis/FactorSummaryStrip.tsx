@@ -53,10 +53,10 @@ export function FactorSummaryStrip({ summary, scope }: Props) {
               {view.split && (
                 <div className="mt-1 text-xs text-ink-dim">
                   long <Pct value={view.split.longPct} digits={1} />
-                  {view.split.offsetPct !== 0 && (
+                  {view.split.hedgePct !== 0 && (
                     <>
                       {" · offset "}
-                      <Pct value={view.split.offsetPct} digits={1} className="text-down" />
+                      <Pct value={view.split.hedgePct} digits={1} className="text-down" />
                     </>
                   )}
                 </div>
