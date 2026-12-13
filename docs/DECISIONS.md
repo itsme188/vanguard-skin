@@ -2401,5 +2401,8 @@ Execution rulings:
 - The unmeasured sentence has one copy, with the count through `<Count>`.
 - A top-tier page drops the donut's badge mentions inside the details.
 - Tile Net and Gross wrap instead of touching in narrow tiles (found in the browser check at phone width and with the chat rail open).
+  That one-line layout fix was checked in the browser at both widths, not by its own code re-review; the whole-branch review covered the diff.
+- When every top-tier name in a scope nets to zero, the panel says so and shows the count (`NET_ZERO_SUFFIX`), never "No positions" (final review).
+- The Breakdown caption on a top-tier page has its own copy without the badge clause (`PERCENT_BASIS.breakdownCaptionTopTier`).
 
-Deferred, in TODO D6 to D10: fund look-through, options rated apart from their underlying, "offset" wording, touch access to the estimate reason, a duplicated per-name sum.
+Deferred, in TODO D6 to D12: fund look-through, options rated apart from their underlying, "offset" wording, touch access to the estimate reason, a duplicated per-name sum, the Not rated line's different gross, Crypto's legacy "Yes" level.
